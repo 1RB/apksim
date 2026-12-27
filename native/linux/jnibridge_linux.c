@@ -13,6 +13,7 @@
 #include "../jniclasses.h"
 #include "../jninames.h"
 #include "../jniload.h"
+#include "criticalthunk.h"
 
 static JavaVM *vm;
 static jvmtiEnv *jvmti;
@@ -364,7 +365,7 @@ static jint (JNICALL *orig_register_natives)(JNIEnv *, jclass, const JNINativeMe
 static jint (JNICALL *orig_unregister_natives)(JNIEnv *, jclass);
 
 static jint JNICALL s_register_natives(JNIEnv *env, jclass cls, const JNINativeMethod *methods, jint n) {
-  jint r = orig_register_natives(env, cls, methods, n);
+  jint r = critical_register(env, cls, methods, n, orig_register_natives);
   if (r != JNI_OK || n <= 0 || !methods) return r;
   for (jint i = 0; i < n; i++) {
     if (!methods[i].name || !methods[i].signature) continue;
