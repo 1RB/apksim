@@ -175,7 +175,10 @@ static int64_t GUEST B(sendto)(int fd,const void *p,size_t n,int flags,const Add
   if (addr && !to_host(&a,addr,len)) return failure(EINVAL);
   SOCKET s = net_handle(fd);
   if (s == INVALID_SOCKET && !addr) return b_write(fd,p,n);
-  return net_result(sendto(s,p,min(n,INT_MAX),flags&7,addr ? (Address *)&a : NULL,addr ? len : 0));
+  int rc = sendto(s,p,min(n,INT_MAX),flags&7,addr ? (Address *)&a : NULL,addr ? len : 0);
+  int error = rc < 0 ? net_error(WSAGetLastError()) : 0;
+  net_written(fd,s,error,rc < (int)min(n,INT_MAX));
+  return error ? failure(error) : rc;
 }
 static int64_t GUEST B(recvfrom)(int fd,void *p,size_t n,int flags,Address *addr,unsigned *size) {
   AddressStorage a;
@@ -401,7 +404,8 @@ static int64_t message_io(int fd, AndroidMessage *m, int flags, int writing) {
                    : WSARecvFrom(s,buffers,m->count,&bytes,&options,name,name ? &len : NULL,NULL,NULL);
   int error = rc ? net_error(WSAGetLastError()) : 0;
   free(buffers);
-  if (!writing && !(flags & MSG_PEEK) && (bytes || error)) net_consumed(fd,s,error,bytes < capacity);
+  if (writing) net_written(fd,s,error,bytes < capacity);
+  else if (!(flags & MSG_PEEK) && (bytes || error)) net_consumed(fd,s,error,bytes < capacity);
   if (error) return failure(error);
   if (!writing) {
     to_android(m->name,&m->name_len,&addr,len);

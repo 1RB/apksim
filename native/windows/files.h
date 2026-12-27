@@ -28,6 +28,12 @@ static int GUEST B(access)(const char *s, int mode) {
 
 // Windows CRT file numbers are process-local, as are our Android descriptors.
 static int GUEST B(open)(const char *s, int flags, int mode) {
+  // Android clients may poll /dev/random before reading /dev/urandom.
+  if (!strcmp(s,"/dev/random") || !strcmp(s,"/dev/urandom")) {
+    if (flags & 3) return failure(EACCES);
+    AcquireSRWLockExclusive(&fd_lock);
+    return result(fd_done(fd_new(RANDOM_DEVICE,flags),0));
+  }
   int f = _O_BINARY | (flags & 3);
   if (flags & 64) f |= _O_CREAT;
   if (flags & 128) f |= _O_EXCL;

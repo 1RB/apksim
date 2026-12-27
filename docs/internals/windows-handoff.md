@@ -56,7 +56,7 @@ and checked the Windows Sandbox configuration. No Windows Sandbox guest was star
 The rebuilt archive contained 534 files, including the bridge, ANGLE and codecs. Its SHA-256 was
 `ec1777d2c103992da3e96e336de3130b682c07f69e6cdc45027048bd25c0f160`.
 
-**Open issue on the rebuilt ZIP.** In a second setup with two isolated network namespaces, Wine
+**Partial upload on the earlier ZIP.** In a second setup with two isolated network namespaces, Wine
 and a virtual Ethernet pair, the packaged `--lan-peer` exercise ran alongside the regression suite.
 Both APKs discovered each other. A to B passed. B to A stalled after acceptance. The sender's
 150-second completion check timed out. The receiver logged `Expected 1048613 bytes, received 114437`
@@ -69,10 +69,15 @@ A to B. B to A stopped at exactly the same offset. Both truncated files had SHA-
 `af99a3a92cffa80a128ea3cbfa75e7d951529ac19407e4ac4778076aaa6371c1`.
 The earlier two-VM pass does not establish reliability for this revision.
 
-For the next investigation, vary the payload size and reverse which machine sends first.
-Retain both app logs, compare payload hashes and capture socket readiness around the last write.
-Check read and write readiness transitions in `native/windows/eventfd.h` and
-`native/windows/network.h` before attributing the stall to a particular layer.
+The sender hit backpressure between two polls that both reported a writable socket. After a
+short write or EAGAIN, the Windows bridge now rearms EPOLLOUT for each edge-triggered watch.
+The loader fixture fills and drains a TCP send buffer between polls and expects one new event.
+
+On Windows 10, Flutter also passed AT_FDCWD to close. The bridge now returns EBADF before
+the Windows CRT can terminate the JVM. LocalSend's UUID generator uses the Android random
+devices, which now read from BCryptGenRandom. With these fixes, the extracted package opened
+LocalSend Settings and passed byte comparisons for HTTPS loopback transfers in both directions.
+The Windows run used ANGLE without the optional codec DLLs.
 
 The packaged desktop test exercised JNI, GLES and four instrumentation cases. During concurrent
 checks, AAC decoded 45 frames but the timing assertion failed when 1.02 seconds of PCM took

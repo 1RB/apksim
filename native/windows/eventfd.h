@@ -1,14 +1,14 @@
 // timerfd, wake pipes and epoll share a wait queue. The JVM's Java Looper
 // watches the same descriptors that Dart arms from the raster and UI threads.
 #include "events.h"
-enum { FD_BASE = 16384, FD_COUNT = 4096, PIPE_RD = 1, PIPE_WR, TIMER, EPOLL, COUNTER, PAIR, NET };
+enum { FD_BASE = 16384, FD_COUNT = 4096, PIPE_RD = 1, PIPE_WR, TIMER, EPOLL, COUNTER, PAIR, NET, RANDOM_DEVICE };
 typedef struct __attribute__((packed)) { uint32_t events; uint64_t data; } EpEvent;
 typedef struct Watch {
   struct Watch *next;
   int fd;
   EpEvent event;
   unsigned seen;
-  uint64_t read_epoch;
+  uint64_t read_epoch, write_epoch;
 } Watch;
 typedef struct Descriptor {
   int kind, flags, refs;
@@ -19,7 +19,7 @@ typedef struct Descriptor {
   int64_t deadline, period;
   uint64_t value;
   Watch *watches;
-  uint64_t read_epoch;
+  uint64_t read_epoch, write_epoch;
 } Descriptor;
 static Descriptor *descriptors[FD_COUNT];
 static SRWLOCK fd_lock = SRWLOCK_INIT;
@@ -115,6 +115,8 @@ static void remove_watch(Watch **w) {
   free(item);
 }
 int win_close(int fd) {
+  // Flutter may close AT_FDCWD. UCRT treats a negative fd as a fatal invalid parameter.
+  if (fd < 0) { errno = EBADF; return -1; }
   if (fd < FD_BASE) return _close(fd);
   AcquireSRWLockExclusive(&fd_lock);
   Descriptor *d = descriptor(fd);
@@ -178,17 +180,37 @@ static void net_consumed(int fd, SOCKET s, int error, int short_read) {
   if (d && d->kind == NET && d->socket == s) d->read_epoch++;
   ReleaseSRWLockExclusive(&fd_lock);
 }
+// The send buffer can fill and drain between WSAPoll samples. A short or
+// blocked write rearms EPOLLOUT for each edge-triggered watch.
+static void net_written(int fd, SOCKET s, int error, int short_write) {
+  if (error ? error != EAGAIN : !short_write) return;
+  AcquireSRWLockExclusive(&fd_lock);
+  Descriptor *d = descriptor(fd);
+  if (d && d->kind == NET && d->socket == s) d->write_epoch++;
+  ReleaseSRWLockExclusive(&fd_lock);
+}
 static int transfer(int fd, void *buffer, size_t len, int writing) {
   AcquireSRWLockExclusive(&fd_lock);
   for (;;) {
     Descriptor *d = descriptor(fd);
     if (!d) return fd_done(-1,EBADF);
+    if (d->kind == RANDOM_DEVICE) {
+      ReleaseSRWLockExclusive(&fd_lock);
+      if (writing) { errno = EBADF; return -1; }
+      int count = (int)min(len,INT_MAX);
+      if (count && BCryptGenRandom(NULL,buffer,count,BCRYPT_USE_SYSTEM_PREFERRED_RNG)) {
+        errno = EIO;
+        return -1;
+      }
+      return count;
+    }
     if (d->kind == NET) {
       SOCKET socket = d->socket;
       ReleaseSRWLockExclusive(&fd_lock);
       int rc = writing ? send(socket,buffer,min(len,INT_MAX),0) : recv(socket,buffer,min(len,INT_MAX),0);
       int error = rc < 0 ? net_error(WSAGetLastError()) : 0;
-      if (!writing && rc != 0) net_consumed(fd,socket,error,rc < (int)min(len,INT_MAX));
+      if (writing) net_written(fd,socket,error,rc < (int)min(len,INT_MAX));
+      else if (rc != 0) net_consumed(fd,socket,error,rc < (int)min(len,INT_MAX));
       if (error) errno = error;
       return rc;
     }
@@ -259,6 +281,7 @@ static unsigned readiness(int fd, unsigned wanted, int64_t now, int64_t *next) {
   Descriptor *d = descriptor(fd);
   if (!d) return fd < FD_BASE && fd >= 0 ? wanted & 5 : 32;
   switch (d->kind) {
+    case RANDOM_DEVICE: return wanted & 1;
     case NET: {
       // WSAPoll cannot wait on the looper condition variable. Bound the
       // next wait only when there is an actual socket to watch.
@@ -339,6 +362,10 @@ static int GUEST B(epoll_wait)(int ep, EpEvent *events, int limit, int timeout) 
       if (source && w->read_epoch != source->read_epoch) {
         w->seen &= ~1u;
         w->read_epoch = source->read_epoch;
+      }
+      if (source && w->write_epoch != source->write_epoch) {
+        w->seen &= ~4u;
+        w->write_epoch = source->write_epoch;
       }
       unsigned bits = readiness(w->fd,w->event.events,now,&next);
       unsigned ready = bits & ~w->seen;

@@ -18,7 +18,9 @@ From the extracted x64 zip, choose a PowerShell command. Docker is optional. The
 .\apksim.ps1 native --gles on C:\apps\Bluesky.apk
 ```
 
-The Windows x64 JDK 24 was tested under Wine. LocalSend 1.19.1 opened Receive and Settings with Flutter Impeller and received files over loopback HTTPS. On a private Ethernet LAN, two separate Linux VMs running the Windows build under Wine discovered each other and exchanged files. The saved files matched the originals byte for byte after shutdown. Bluesky 1.139.1 rendered the welcome screen and opened the sign-in form with React Native and Hermes. Native Windows drivers, physical LANs and authenticated sessions still need verification. Network access on the native route uses your account's permissions. In particular, LocalSend can start a listener.
+On Windows 10 x64 with Temurin 24.0.2+12, LocalSend 1.19.1 opened Receive and Settings with Flutter Impeller. An HTTPS loopback test verified 1,048,613 bytes received and 8,388,645 bytes sent through the file picker. Both payloads matched the originals byte for byte. The native route uses your account's network permissions. LocalSend can start a listener.
+
+Two separate Linux VMs running the Windows build under Wine discovered each other and exchanged files over virtual Ethernet. Under Wine, Bluesky 1.139.1 rendered the welcome screen and opened the sign-in form with React Native and Hermes. Transfers to a physical phone and authenticated sessions still need verification.
 
 To repeat the screen checks on Windows, use Python 3.9+ and trusted English-language APKs. Each run uses temporary app state, taps a visible control and saves two screenshots and a log in `work/windows/screens`. The checks never enter credentials or select files.
 

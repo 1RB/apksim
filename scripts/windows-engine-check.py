@@ -185,7 +185,7 @@ def exercise(port, name, folder, guest_dir, transfer_state=None, *, lan=None):
             stream.write((line + '\n').encode())
             stream.flush()
             result = stream.readline()
-            if not result and line != 'quit':
+            if not result:
                 raise RuntimeError('Control connection closed during ' + line)
             return result.decode().strip()
 
@@ -235,7 +235,9 @@ def exercise(port, name, folder, guest_dir, transfer_state=None, *, lan=None):
                 raise RuntimeError('Screen did not change')
             print(f'{name} passed, tapped {action} and found {destination}')
         finally:
-            command('quit')
+            # The JVM exits without a reply. Windows may reset the connection.
+            stream.write(b'quit\n')
+            stream.flush()
 
 
 def main():
@@ -271,7 +273,8 @@ def main():
         if args.lan_peer:
             env['APKSIM_LOGCAT'] = '1'
             lan = (Path(state), Path(state).as_posix(), log, args.lan_peer, args.send_first)
-        cmd = ['powershell.exe', '-NoProfile', '-File', ROOT / 'apksim.ps1', 'native', '--no-defaults',
+        cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+               ROOT / 'apksim.ps1', 'native', '--no-defaults',
                '--headless', '--no-autofill', '--gles', 'on', '--control', 'auto', '--timeout', '600' if lan else '180',
                args.apk.resolve(strict=True)]
         p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT, env=env)
@@ -289,8 +292,13 @@ def main():
             raise RuntimeError(f'App did not start. See {log}')
         finally:
             if p.poll() is None:
-                subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], check=False)
-                p.wait(timeout=10)
+                # An assertion may have sent quit just before reaching cleanup.
+                # Let the JVM release its mapped files before deleting the state.
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], check=False)
+                    p.wait(timeout=10)
 
 
 if __name__ == '__main__':

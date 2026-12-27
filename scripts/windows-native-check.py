@@ -56,7 +56,9 @@ def desktop(log, shot):
             run("wshot " + shot.as_posix())
             png(shot, 1782, 822)
         finally:
-            run("quit")
+            # The JVM exits without a reply. Check its exit status in check().
+            channel.write(b"quit\n")
+            channel.flush()
 
 
 def check(folder):

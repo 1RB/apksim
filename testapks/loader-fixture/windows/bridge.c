@@ -8,6 +8,11 @@
 #include <netinet/in.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+
+extern int *__errno(void);
 
 extern void *eglGetProcAddress(const char *);
 extern void glClear(unsigned);
@@ -32,6 +37,13 @@ JNIEXPORT jdouble JNICALL Java_dev_apksim_backfixture_Main_bridge(
   jvalue name = {.l=(*env)->NewStringUTF(env,"dev/apksim/backfixture/Main")};
   jobject loaded = (*env)->CallObjectMethodA(env,loader,load,&name);
   if ((*env)->ExceptionCheck(env) || !(*env)->IsSameObject(env,loaded,cls)) return -15;
+
+  if (close(AT_FDCWD) != -1 || *__errno() != EBADF) return -26;
+  struct pollfd rng = { .fd = open("/dev/random",O_RDONLY), .events = POLLIN };
+  if (rng.fd < 0 || poll(&rng,1,0) != 1 || !(rng.revents & POLLIN) || close(rng.fd)) return -27;
+  int random_fd = open("/dev/urandom",O_RDONLY);
+  unsigned char bytes[32];
+  if (random_fd < 0 || read(random_fd,bytes,sizeof bytes) != sizeof bytes || close(random_fd)) return -28;
 
   int pair[2];
   if (socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK,0,pair)) return -4;
@@ -75,6 +87,30 @@ JNIEXPORT jdouble JNICALL Java_dev_apksim_backfixture_Main_bridge(
     if (write(client,"z",1)!=1 || epoll_wait(copy,&out,1,1200)!=1 || !(out.events&EPOLLIN)) return -17-n;
     if (read(peer,buf,1)!=1 || buf[0]!='z') return -20;
   }
+  // Fill and drain between epoll samples. The blocked sender needs exactly
+  // one new EPOLLOUT even if both samples see a writable socket.
+  event.events = EPOLLET | EPOLLOUT;
+  int size = 8192;
+  if (epoll_ctl(copy,EPOLL_CTL_DEL,peer,NULL) ||
+      setsockopt(client,SOL_SOCKET,SO_SNDBUF,&size,sizeof size) ||
+      fcntl(client,F_SETFL,O_NONBLOCK) || epoll_ctl(copy,EPOLL_CTL_ADD,client,&event) ||
+      epoll_wait(copy,&out,1,1000)!=1 || out.events!=EPOLLOUT) return -29;
+  static char block[16384];
+  int pending = 0;
+  for (;;) {
+    int count = write(client,block,sizeof block);
+    if (count < 0 && *__errno() == EAGAIN) break;
+    if (count <= 0 || (pending += count) > 16*1024*1024) return -30;
+  }
+  if (!pending) return -31;
+  while (pending) {
+    int count = read(peer,block,sizeof block);
+    if (count <= 0) return -32;
+    pending -= count;
+  }
+  if (epoll_wait(copy,&out,1,1200)!=1 || out.events!=EPOLLOUT ||
+      epoll_wait(copy,&out,1,0)!=0) return -33;
+  event.events = EPOLLET | EPOLLIN;
   close(peer);
   close(client);
   close(server);
@@ -104,7 +140,6 @@ JNIEXPORT jdouble JNICALL Java_dev_apksim_backfixture_Main_bridge(
 
 #include <sys/file.h>
 #include <sys/mman.h>
-#include <fcntl.h>
 
 JNIEXPORT jint JNICALL Java_dev_apksim_backfixture_Main_sharedFile(JNIEnv *env, jclass cls, jstring path) {
   const char *name = (*env)->GetStringUTFChars(env,path,NULL);
