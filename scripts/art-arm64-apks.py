@@ -101,7 +101,9 @@ def main():
                     if line.startswith("[apksim] exit-stats "):
                         print(label, line, flush=True)
                 if (result.returncode == 0 and any(line.startswith("[apksim] first-frame ") for line in lines)
-                        and shot.is_file() and shot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")):
+                        and shot.is_file() and subprocess.run(
+                            [*probe, "dev.apksim.art.ReleaseViewsTest", "--check-frame", shot],
+                            timeout=30).returncode == 0):
                     passed += 1
                     print(label, "first frame passed", flush=True)
                 else:

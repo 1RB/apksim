@@ -6,6 +6,16 @@ import java.nio.file.Path;
 /** Exercise the actual resource tables, binary layouts and vector paths in the pinned Fossify APKs. */
 public final class ReleaseViewsTest {
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--check-frame")) {
+      BufferedImage frame = javax.imageio.ImageIO.read(Path.of(args[1]).toFile());
+      if (frame == null || frame.getWidth() != 822 || frame.getHeight() != 1782)
+        throw new AssertionError("Invalid phone screenshot");
+      int first = frame.getRGB(0, 0);
+      for (int y = 0; y < frame.getHeight(); y++)
+        for (int x = 0; x < frame.getWidth(); x++)
+          if (frame.getRGB(x, y) != first) return;
+      throw new AssertionError("Blank single-color screenshot");
+    }
     for (String path : args) {
       Apk apk = Apk.read(Path.of(path));
       String pkg = apk.manifest().packageName();

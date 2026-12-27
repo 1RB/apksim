@@ -338,6 +338,21 @@ final class ArmLibc {
         mem.write(cpu.tls + 96, 4, 2); // ENOENT
         return -1;
       }
+      case "localtime_r": case "gmtime_r": {
+        var zone = name.equals("gmtime_r") ? java.time.ZoneId.of("UTC") : java.time.ZoneId.systemDefault();
+        java.time.ZonedDateTime time;
+        try { time = java.time.Instant.ofEpochSecond(mem.read(a, 8)).atZone(zone); }
+        catch (java.time.DateTimeException e) { mem.write(cpu.tls + 96, 4, 75); return 0; }
+        boolean dst = zone.getRules().isDaylightSavings(time.toInstant());
+        int[] fields = {time.getSecond(), time.getMinute(), time.getHour(), time.getDayOfMonth(),
+            time.getMonthValue() - 1, time.getYear() - 1900, time.getDayOfWeek().getValue() % 7,
+            time.getDayOfYear() - 1, dst ? 1 : 0};
+        for (int i = 0; i < fields.length; i++) mem.write(b + 4L * i, 4, fields[i]);
+        mem.write(b + 40, 8, time.getOffset().getTotalSeconds());
+        String label = java.util.TimeZone.getTimeZone(zone).getDisplayName(dst, java.util.TimeZone.SHORT, java.util.Locale.US);
+        mem.write(b + 48, 8, literal(label));
+        return b;
+      }
       case "gettimeofday": {
         long now = System.currentTimeMillis();
         if (a != 0) {
@@ -603,6 +618,19 @@ final class ArmLibc {
       case "memchr": {
         int length = size(c);
         for (int i = 0; i < length; i++) if (mem.read(a + i, 1) == (b & 255)) return a + i;
+        return 0;
+      }
+      case "posix_memalign": {
+        if (b < 8 || (b & (b - 1)) != 0) return 22;
+        if (c < 0 || c > ArmMemory.LIMIT) return 12;
+        long ptr;
+        synchronized (this) {
+          try { ptr = mem.allocateAligned((int) c, b); }
+          catch (IllegalArgumentException unavailable) { return 12; }
+          heap.put(ptr, (int) c);
+          try { mem.write(a, 8, ptr); }
+          catch (RuntimeException invalid) { release(ptr); throw invalid; }
+        }
         return 0;
       }
       case "malloc": return alloc(0, size(a));

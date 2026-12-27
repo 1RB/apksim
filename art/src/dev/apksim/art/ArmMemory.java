@@ -53,20 +53,32 @@ final class ArmMemory {
   synchronized int used() { return used; }
 
   synchronized long allocate(int size) {
+    return allocateAligned(size, 16);
+  }
+
+  synchronized long allocateAligned(int size, long alignment) {
+    if (alignment <= 0 || alignment > (1L << 32) || (alignment & (alignment - 1)) != 0)
+      throw new IllegalArgumentException("invalid ARM64 alignment");
     if (size == 0) size = 1;
     checkSize(size);
-    return allocateShared(new byte[size]);
+    return allocateShared(new byte[size], Math.max(alignment, 16));
   }
 
   synchronized long allocateShared(byte[] bytes) {
+    return allocateShared(bytes, 16);
+  }
+
+  private long allocateShared(byte[] bytes, long alignment) {
     int size = bytes.length;
     checkSize(size);
     int aligned = (size + 15) & ~15;
     for (var gap : holes.entrySet()) {
-      long base = gap.getKey(), end = gap.getValue();
+      long start = gap.getKey(), end = gap.getValue();
+      long base = (start + alignment - 1) & -alignment;
       if (end - base < aligned) continue;
       map(base, bytes, HEAP | READ | WRITE);
-      holes.remove(base);
+      holes.remove(start);
+      if (base > start) holes.put(start, base);
       if (base + aligned != end) holes.put(base + aligned, end);
       return base;
     }

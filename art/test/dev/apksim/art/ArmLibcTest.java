@@ -86,7 +86,24 @@ final class ArmLibcTest {
     check(before, mem.used());
   }
 
+  private void aligned() {
+    long out = mem.allocate(8);
+    int before = mem.used();
+    check(22, call("posix_memalign", out, 24, 16));
+    check(0, mem.read(out, 8));
+    for (int i = 0; i < 50; i++) {
+      check(0, call("posix_memalign", out, 4096, 77));
+      long p = mem.read(out, 8);
+      check(0, p & 4095);
+      mem.write(p + 76, 1, 42);
+      call("free", p);
+    }
+    check(before, mem.used());
+    mem.free(out);
+  }
+
   private void run() {
+    aligned();
     long out = mem.allocate(128);
     long exe = text("/proc/self/exe");
     check(0, call("lstat64", exe, out));
@@ -113,6 +130,11 @@ final class ArmLibcTest {
     cpu.v[0] = Float.floatToIntBits(-0.5f);
     call("roundf");
     check(Integer.toUnsignedLong(Float.floatToIntBits(-1)), cpu.v[0]);
+    mem.write(out + 64, 8, 0);
+    check(out, call("gmtime_r", out + 64, out));
+    check(70, mem.read(out + 20, 4));
+    check(4, mem.read(out + 24, 4));
+    check(0, mem.read(out + 40, 8));
     check(0, call("gettimeofday", out, 0));
     long micros = mem.read(out + 8, 8);
     if (mem.read(out, 8) <= 0 || micros < 0 || micros >= 1_000_000) throw new AssertionError("bad timeval");

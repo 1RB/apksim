@@ -144,7 +144,7 @@ checks their pinned SHA-256 digests. Omit `--fetch` for cached runs. The script 
 relocates all 18 ARM64 libraries with placeholder imports. It then executes selected functions
 with the real interpreter and checks outputs in separate JVMs. The final stage attempts a normal
 headless app launch. Use `--launch-rounds 3 --require-start` to require three cold launches and a
-rendered PNG from each app. The strict run also exercises the Gallery media permission flow
+non-blank PNG from each app. A single-color screenshot fails even if the framework logs a frame. The strict run also exercises the Gallery media permission flow
 and the Clock alarm tab through the controller whenever those apps reach a frame. Each attempt prints exit statistics, including attempts stopped by
 unsupported operations. These samples measure the process at exit and can differ from idle memory.
 
@@ -169,7 +169,7 @@ end of these native tests were 63 MiB for Gallery, 59 MiB for Clock and 63 MiB f
 On Linux amd64, Gallery and Clock each produced first frames on three consecutive cold launches.
 These tests exercise the APK's actual views. They do not establish Gallery thumbnail display,
 alarm delivery, stopwatch timing or LocalSend transfers. The LocalSend snapshot has run Dart code
-and exchanged platform messages, but has yet to produce a verified Flutter screen. The fixture's
+and exchanged platform messages. The framework logged a frame but the captured surface was blank. The fixture's
 idle savings cannot be extrapolated to these releases. See the Windows wrapper workflow for the
 manual, read-only Windows x64 run with the `release_apks` input.
 
