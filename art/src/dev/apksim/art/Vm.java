@@ -328,6 +328,11 @@ final class Vm {
 
   Object get(FieldRef f, Object receiver) {
     if (f.owner().equals(AndroidJson.OBJECT) && f.name().equals("NULL")) return AndroidJson.NULL;
+    if (receiver instanceof Obj object && object.data instanceof Core.ByteStream stream
+        && f.owner().equals("Ljava/io/ByteArrayOutputStream;")) {
+      if (f.name().equals("buf") && f.type().equals("[B")) return stream.buffer();
+      if (f.name().equals("count") && f.type().equals("I")) return stream.size();
+    }
     if (Compose.handlesField(f)) return framework.compose.field(f, receiver);
     if (platform(f.owner())) return AndroidContext.field(this, f, receiver);
     if (receiver == null && f.owner().startsWith("Ljava/")) return Core.field(this, f);

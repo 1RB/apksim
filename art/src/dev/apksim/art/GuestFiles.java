@@ -13,6 +13,8 @@ import java.util.*;
 final class GuestFiles {
   private static final String FILE = "Ljava/io/File;", IN = "Ljava/io/FileInputStream;", OUT = "Ljava/io/FileOutputStream;";
   private static final String READER = "Ljava/io/FileReader;", WRITER = "Ljava/io/FileWriter;", RANDOM = "Ljava/io/RandomAccessFile;";
+  private static final String CHANNEL = "Ljava/nio/channels/FileChannel;", LOCK = "Ljava/nio/channels/FileLock;";
+  private static final String INTERRUPTIBLE = "Ljava/nio/channels/spi/AbstractInterruptibleChannel;";
   private static final String EXTERNAL = "/storage/emulated/0";
   static final int LIMIT = 8 * 1024 * 1024;
   private static final int MAX_ENTRIES = 1024, MAX_PATH = 1024;
@@ -37,7 +39,7 @@ final class GuestFiles {
 
   static boolean handles(String owner) {
     return switch (owner) {
-      case FILE, IN, OUT, READER, WRITER, RANDOM -> true;
+      case FILE, IN, OUT, READER, WRITER, RANDOM, CHANNEL, INTERRUPTIBLE, LOCK -> true;
       default -> false;
     };
   }
@@ -53,6 +55,9 @@ final class GuestFiles {
   }
 
   static boolean assignable(Vm vm, String actual, String target) {
+    if (actual.equals(CHANNEL) || actual.equals(INTERRUPTIBLE) || actual.equals(LOCK))
+      return actual.equals(CHANNEL) && target.equals(INTERRUPTIBLE) ||
+          target.equals("Ljava/io/Closeable;") || target.equals("Ljava/lang/AutoCloseable;");
     if (actual.equals(FILE)) return target.equals("Ljava/io/Serializable;") || target.equals("Ljava/lang/Comparable;");
     if (actual.equals(RANDOM)) return target.equals("Ljava/io/DataInput;") || target.equals("Ljava/io/DataOutput;")
         || target.equals("Ljava/io/Closeable;") || target.equals("Ljava/lang/AutoCloseable;");
@@ -126,6 +131,7 @@ final class GuestFiles {
   private static final class Node {
     byte[] bytes;
     int size, handles;
+    Obj exclusive;
     long modified = System.currentTimeMillis();
     long id;
     Node(boolean folder) { bytes = folder ? null : EMPTY; }
@@ -281,7 +287,7 @@ final class GuestFiles {
   static boolean contextMethod(String key) {
     return switch (key) {
       case "getDataDir()Ljava/io/File;", "getFilesDir()Ljava/io/File;", "getCacheDir()Ljava/io/File;",
-           "getCodeCacheDir()Ljava/io/File;", "getNoBackupFilesDir()Ljava/io/File;",
+           "getDatabasePath(Ljava/lang/String;)Ljava/io/File;", "getCodeCacheDir()Ljava/io/File;", "getNoBackupFilesDir()Ljava/io/File;",
            "getDir(Ljava/lang/String;I)Ljava/io/File;", "getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;",
            "getExternalCacheDir()Ljava/io/File;", "getExternalFilesDirs(Ljava/lang/String;)[Ljava/io/File;",
            "getExternalCacheDirs()[Ljava/io/File;", "getFileStreamPath(Ljava/lang/String;)Ljava/io/File;",
@@ -303,6 +309,11 @@ final class GuestFiles {
     }
     switch (key) {
       case "getDataDir()Ljava/io/File;": return directory(data);
+      case "getDatabasePath(Ljava/lang/String;)Ljava/io/File;":
+        String path = (String) args[0];
+        if (path.startsWith("/")) return file(path);
+        directory(data + "/databases");
+        return file(data + "/databases/" + simple(path));
       case "getCacheDir()Ljava/io/File;": return directory(data + "/cache");
       case "getCodeCacheDir()Ljava/io/File;": return directory(data + "/code_cache");
       case "getNoBackupFilesDir()Ljava/io/File;": return directory(data + "/no_backup");
@@ -339,6 +350,7 @@ final class GuestFiles {
     Node node;
     int position;
     final boolean append, write;
+    Obj channel;
 
     Cursor(String raw, boolean write, boolean append, boolean truncate) throws IOException {
       String path = canonical(name(raw).path);
@@ -358,6 +370,7 @@ final class GuestFiles {
 
     @Override public void close() {
       synchronized (GuestFiles.this) {
+        if (node != null && node.exclusive != null && node.exclusive.data == this) node.exclusive = null;
         if (node != null && --node.handles == 0) unlinked.remove(node);
         node = null;
       }
@@ -414,7 +427,9 @@ final class GuestFiles {
       @Override public void close() { Cursor.this.close(); }
     };
 
-    final OutputStream output = new OutputStream() {
+    final OutputStream output = new FileOutput();
+    final class FileOutput extends OutputStream {
+      Cursor cursor() { return Cursor.this; }
       @Override public void write(int value) throws IOException {
         synchronized (GuestFiles.this) {
           prepare(1);
@@ -466,9 +481,44 @@ final class GuestFiles {
   Object invoke(String owner, String name, String desc, String[] params, Object receiver, Object[] args) {
     // Buffered readers and writers can acquire their own locks before reaching a Cursor.
     // Do not hold the guest filesystem lock while invoking them.
+    if (name.equals("getChannel") || owner.equals(CHANNEL) || owner.equals(INTERRUPTIBLE) || owner.equals(LOCK))
+      return channel(name + desc, (Obj) receiver);
     if (!owner.equals(FILE) && !owner.equals(RANDOM) && !name.equals("<init>"))
       return Core.invoke(vm, base(owner), name, desc, params, receiver, args);
     return lockedInvoke(owner, name, desc, params, receiver, args);
+  }
+
+  // Guest files have no host descriptors. File locks are exclusive per guest node, even across renames.
+  private synchronized Object channel(String method, Obj self) {
+    Cursor c = self.data instanceof Cursor.FileOutput out ? out.cursor() :
+        self.data instanceof Cursor cursor ? cursor : null;
+    if (c == null) throw new UnsupportedOperationException(self.type + "." + method);
+    switch (method) {
+      case "getChannel()" + CHANNEL -> {
+        if (c.channel == null) {
+          c.channel = new Obj(CHANNEL);
+          c.channel.data = c;
+        }
+        return c.channel;
+      }
+      case "lock()" + LOCK, "tryLock()" + LOCK -> {
+        if (c.node == null) throw new Vm.Thrown(new java.nio.channels.ClosedChannelException());
+        if (!c.write) throw new Vm.Thrown(new java.nio.channels.NonWritableChannelException());
+        if (c.node.exclusive != null) throw new Vm.Thrown(new java.nio.channels.OverlappingFileLockException());
+        Obj lock = new Obj(LOCK);
+        lock.data = c;
+        c.node.exclusive = lock;
+        return lock;
+      }
+      case "isOpen()Z" -> { return c.node == null ? 0 : 1; }
+      case "isValid()Z" -> { return c.node != null && c.node.exclusive == self ? 1 : 0; }
+      case "close()V", "release()V" -> {
+        if (!self.type.equals(LOCK)) c.close();
+        else if (c.node != null && c.node.exclusive == self) c.node.exclusive = null;
+        return null;
+      }
+      default -> throw new UnsupportedOperationException(self.type + "." + method);
+    }
   }
 
   private synchronized Object lockedInvoke(String owner, String name, String desc, String[] params,

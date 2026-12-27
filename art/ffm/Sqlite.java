@@ -63,7 +63,10 @@ final class Sqlite implements Database.Connection {
       return switch (op) {
         case 24, 25, 29, 30 -> 1;
         case 19 -> switch (string(a).toLowerCase(Locale.ROOT)) {
-          case "user_version", "table_info", "index_list", "foreign_keys", "foreign_key_list" -> 0;
+          case "user_version", "table_info", "index_list", "index_info", "index_xinfo",
+               "foreign_keys", "foreign_key_list", "recursive_triggers" -> 0;
+          case "query_only" -> b.equals(NULL) ? 0 : 1;
+          case "temp_store" -> "MEMORY".equalsIgnoreCase(string(b)) ? 0 : 1;
           default -> 1;
         };
         case 31 -> "load_extension".equalsIgnoreCase(string(b)) ? 1 : 0;

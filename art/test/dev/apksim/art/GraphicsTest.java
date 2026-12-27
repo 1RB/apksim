@@ -111,6 +111,35 @@ public final class GraphicsTest {
     check(app.nodes().contains("01"), "missed label update");
   }
 
+  private static void relativeBounds() {
+    Vm vm = new Vm(java.util.List.of(), "toolbar");
+    var context = vm.allocate("Landroid/content/Context;");
+    var parent = vm.allocate("Landroid/widget/RelativeLayout;");
+    vm.call(parent, "<init>", "(Landroid/content/Context;)V", context);
+    View row = (View) parent.data;
+    // The trailing anchor is declared after the constrained child in binary XML.
+    for (int i = 1; i <= 3; i++) {
+      var child = vm.allocate("Landroid/view/View;");
+      vm.call(child, "<init>", "(Landroid/content/Context;)V", context);
+      vm.call(child, "setId", "(I)V", i);
+      var attrs = new Layouts.Attributes();
+      attrs.items.add(new Layouts.Attr("", "layout_width", 0, new Resources.Value(16, i == 2 ? -1 : i * 24), null));
+      if (i == 2) {
+        attrs.items.add(new Layouts.Attr("", "layout_toEndOf", 0, new Resources.Value(1, 1), null));
+        attrs.items.add(new Layouts.Attr("", "layout_toStartOf", 0, new Resources.Value(1, 3), null));
+      }
+      if (i == 3) attrs.items.add(new Layouts.Attr("", "layout_alignParentEnd", 0, new Resources.Value(18, -1), null));
+      var xml = vm.allocate("Landroid/util/AttributeSet;");
+      xml.data = attrs;
+      vm.call(parent, "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+          child, Layouts.generate(vm, row, xml));
+    }
+    row.layout(300, 64);
+    View field = row.children.get(1);
+    check(field.left == 24 && field.width == 204 && row.children.get(2).left == 228,
+        "field overlaps toolbar " + field.left + "/" + field.width);
+  }
+
   private static void surfaces() throws Exception {
     Vm vm = new Vm(java.util.List.of(), "surface");
     var peer = vm.allocate(GuestSurface.VIEW);
@@ -142,6 +171,7 @@ public final class GraphicsTest {
   }
 
   public static void main(String[] args) throws Exception {
+    relativeBounds();
     surfaces();
     shadows();
     pictures();

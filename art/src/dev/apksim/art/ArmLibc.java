@@ -322,6 +322,14 @@ final class ArmLibc {
         mem.put(a, sorted);
         return 0;
       }
+      case "getcwd": {
+        // Relative paths resolve at / in GuestFiles, independent of the host.
+        if (a != 0 && b == 0) { mem.write(cpu.tls + 96, 4, 22); return 0; }
+        if (b == 1) { mem.write(cpu.tls + 96, 4, 34); return 0; }
+        long result = a == 0 ? alloc(0, b == 0 ? 2 : size(b)) : a;
+        mem.write(result, 2, 47);
+        return result;
+      }
       case "access": {
         // Only model existence of the guest process and the calling thread's proc entries.
         String path = mem.string(a, 4096);

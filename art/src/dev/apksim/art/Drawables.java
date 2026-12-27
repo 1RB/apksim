@@ -78,6 +78,23 @@ final class Drawables {
 
   private static Obj xml(Vm vm, int id, Tag tag, int depth) {
     if (depth > 16) throw vm.resources.missing(id);
+    if (tag.name().equals("inset")) {
+      int source = tag.attrs().ref("drawable", 0);
+      Obj inner;
+      if (source != 0) inner = load(vm, source, depth + 1);
+      else if (tag.children().size() == 1) inner = xml(vm, id, tag.children().get(0), depth + 1);
+      else throw vm.resources.missing(id);
+      Obj result = vm.allocate(INSET);
+      Drawables d = new Drawables();
+      result.data = d;
+      d.children = new ArrayList<>();
+      int[] sides = new int[4];
+      String[] keys = {"insetLeft", "insetTop", "insetRight", "insetBottom"};
+      for (int i = 0; i < sides.length; i++)
+        sides[i] = Math.round(size(vm, tag, tag.attrs().byName(keys[i]) == null ? "inset" : keys[i]));
+      d.child(inner, -1, sides[0], sides[1], sides[2], sides[3]);
+      return result;
+    }
     if (tag.name().equals("layer-list") || tag.name().equals("ripple")) {
       Obj result = vm.allocate(tag.name().equals("ripple") ? RIPPLE : LAYERS);
       Drawables d = new Drawables();
@@ -268,6 +285,13 @@ final class Drawables {
   }
 
   static Object invoke(Vm vm, Obj self, String key, Object[] args) {
+    if (key.equals("<init>(" + BASE + ")V") || key.equals("setDrawable(" + BASE + ")V")) {
+      Drawables d = self.data instanceof Drawables existing ? existing : new Drawables();
+      self.data = d;
+      d.children = new ArrayList<>();
+      d.child((Obj) args[0], -1, 0, 0, 0, 0);
+      return null;
+    }
     if (key.equals("<init>([" + BASE + ")V") || key.equals("<init>(" + BASE + "IIII)V")
         || key.equals("<init>(" + Colors.LIST + BASE + BASE + ")V")) {
       Drawables d = new Drawables();
@@ -327,6 +351,7 @@ final class Drawables {
         result.data = d.copy();
         return result;
       }
+      case "getDrawable()" + BASE -> { return d.children.isEmpty() ? null : d.children.get(0).peer; }
       case "getDrawable(I)" + BASE -> { return d.children.get((int) args[0]).peer; }
       case "getNumberOfLayers()I" -> { return d.children.size(); }
       case "findDrawableByLayerId(I)" + BASE -> {

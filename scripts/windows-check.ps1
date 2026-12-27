@@ -225,3 +225,5 @@ if ($r.Code -ne 2 -or $r.Output -notlike '*build-art.ps1*' -or (Test-Path $Log))
 Remove-Item -Recurse -Force $Work
 if ($fails) { Write-Host "$fails failed"; exit 1 }
 Write-Host 'all passed'
+# The final negative test expects a nonzero process status. Do not propagate that status to Actions.
+exit 0

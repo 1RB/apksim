@@ -82,6 +82,43 @@ public final class StartupApiTest {
     }
   }
 
+  private static void clockApis(Vm vm) {
+    Object context = vm.allocate("Landroid/content/Context;");
+    Object path = vm.call(context, "getDatabasePath", "(Ljava/lang/String;)Ljava/io/File;", "example.db");
+    expect("/data/user/0/fixture/databases/example.db", vm.call(path, "getPath", "()Ljava/lang/String;"));
+    Object output = vm.allocate("Ljava/io/FileOutputStream;");
+    vm.call(output, "<init>", "(Ljava/io/File;)V", path);
+    Object channel = vm.call(output, "getChannel", "()Ljava/nio/channels/FileChannel;");
+    Object lock = vm.call(channel, "lock", "()Ljava/nio/channels/FileLock;");
+    expect(1, vm.call(lock, "isValid", "()Z"));
+    try {
+      vm.call(channel, "tryLock", "()Ljava/nio/channels/FileLock;");
+      throw new AssertionError("double locking");
+    } catch (Vm.Thrown e) {
+      expect(true, e.value instanceof java.nio.channels.OverlappingFileLockException);
+    }
+    vm.call(channel, "close", "()V");
+    expect(0, vm.call(lock, "isValid", "()Z"));
+    Object clock = vm.allocate("Landroid/widget/TextClock;");
+    vm.call(clock, "<init>", "(Landroid/content/Context;)V", context);
+    vm.call(clock, "setTimeZone", "(Ljava/lang/String;)V", "GMT");
+    vm.call(clock, "setFormat24Hour", "(Ljava/lang/CharSequence;)V", "HH:mm:ss");
+    vm.call(clock, "setFormat12Hour", "(Ljava/lang/CharSequence;)V", "HH:mm:ss");
+    expect("GMT", vm.call(clock, "getTimeZone", "()Ljava/lang/String;"));
+    expect(true, vm.call(clock, "getText", "()Ljava/lang/CharSequence;").toString().matches("[0-9]{2}:[0-9]{2}:[0-9]{2}"));
+    Object manager = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "shortcut");
+    Object builder = vm.allocate(Shortcuts.BUILDER);
+    vm.call(builder, "<init>", "(Landroid/content/Context;Ljava/lang/String;)V", context, "timer");
+    vm.call(builder, "setShortLabel", "(Ljava/lang/CharSequence;)" + Shortcuts.BUILDER, "Timer");
+    Object intent = vm.allocate(Extras.INTENT);
+    vm.call(intent, "<init>", "(Ljava/lang/String;)V", "create");
+    vm.call(builder, "setIntent", "(" + Extras.INTENT + ")" + Shortcuts.BUILDER, intent);
+    Object shortcut = vm.call(builder, "build", "()" + Shortcuts.INFO);
+    expect(1, vm.call(manager, "setDynamicShortcuts", "(Ljava/util/List;)Z", List.of(shortcut)));
+    expect(List.of(shortcut), vm.call(manager, "getDynamicShortcuts", "()Ljava/util/List;"));
+    expect("Timer", vm.call(shortcut, "getShortLabel", "()Ljava/lang/CharSequence;"));
+  }
+
   private static void startup(Vm vm) {
     String log = "Landroid/util/Log;", trace = "(Ljava/lang/Throwable;)Ljava/lang/String;";
     expect("", vm.callStatic(log, "getStackTraceString", trace, (Object) null));
@@ -104,6 +141,16 @@ public final class StartupApiTest {
     expect(null, vm.call(intent, "getSerializableExtra", read, "args"));
     vm.call(intent, "putExtra", "(Ljava/lang/String;Ljava/io/Serializable;)Landroid/content/Intent;", "args", "mode");
     expect("mode", vm.call(intent, "getSerializableExtra", read, "args"));
+
+    Object text = vm.construct(GuestText.BUILDER);
+    vm.call(text, "append", "(Ljava/lang/CharSequence;)" + GuestText.BUILDER, "hello");
+    vm.callStatic(GuestText.SELECTION, "setSelection", "(Landroid/text/Spannable;I)V", text, 5);
+    vm.call(text, "delete", "(II)" + GuestText.BUILDER, 1, 3);
+    expect(3, vm.callStatic(GuestText.SELECTION, "getSelectionStart", "(Ljava/lang/CharSequence;)I", text));
+    vm.callStatic(GuestText.INPUT, "setComposingSpans", "(Landroid/text/Spannable;)V", text);
+    expect(3, vm.callStatic(GuestText.INPUT, "getComposingSpanEnd", "(Landroid/text/Spannable;)I", text));
+    vm.callStatic(GuestText.INPUT, "removeComposingSpans", "(Landroid/text/Spannable;)V", text);
+    expect(-1, vm.callStatic(GuestText.INPUT, "getComposingSpanEnd", "(Landroid/text/Spannable;)I", text));
 
     Object sparse = vm.construct("Landroid/util/LongSparseArray;");
     vm.call(sparse, "append", "(JLjava/lang/Object;)V", 1L << 40, "later");
@@ -240,6 +287,7 @@ public final class StartupApiTest {
     var dex = new DexFile(ByteBuffer.wrap(Files.readAllBytes(Path.of("testapks/translator-fixture/advice.dex"))));
     Vm vm = new Vm(List.of(dex), "fixture");
     startup(vm);
+    clockApis(vm);
     Object type = vm.classObject("Lfixture/Reuse;");
     Object pkg = vm.call(type, "getPackage", "()Ljava/lang/Package;");
     expect("fixture", vm.call(pkg, "getName", "()Ljava/lang/String;"));

@@ -131,6 +131,22 @@ final class Core {
     throw new UnsupportedOperationException("boot field " + f);
   }
 
+  // ByteArrayOutputStream subclasses can expose the protected bytes without cloning.
+  static final class ByteStream extends ByteArrayOutputStream {
+    ByteStream(int size) { super(size); }
+    synchronized byte[] buffer() { return buf; }
+  }
+
+  // Preserve a DEX or framework exception as a cause across the host Throwable constructor.
+  private static final class GuestCause extends RuntimeException {
+    final Vm.Obj guest;
+    GuestCause(Vm.Obj guest) {
+      super(guest.toString(), guest.data instanceof Throwable t ? t : null, false, false);
+      this.guest = guest;
+    }
+    @Override public String toString() { return guest.toString(); }
+  }
+
   private static Object peer(Object o) {
     if (o instanceof Vm.Obj obj && obj.type.startsWith("Ljava/") && obj.data != null
         && !GuestThreads.managed(obj.data) && !obj.type.equals("Ljava/io/File;") && !(obj.data instanceof Dynamic.Target)) return obj.data;
@@ -235,6 +251,11 @@ final class Core {
           for (int i = 0; i < count; i++) vm.call(stream, "write", "(I)V", (int) bytes[from + i]);
           return null;
       }
+    }
+    if (owner.equals("Ljava/io/ByteArrayOutputStream;") && (key.equals("<init>()V") || key.equals("<init>(I)V"))
+        && receiver instanceof Vm.Obj obj && !obj.type.equals(owner)) {
+      obj.data = new ByteStream(args.length == 0 ? 32 : (int) args[0]);
+      return null;
     }
     if (owner.equals("Ljava/io/FilterInputStream;") && key.equals("<init>(Ljava/io/InputStream;)V")) {
       ((Vm.Obj) receiver).data = new FilterInputStream((InputStream) peer(args[0])) {};
@@ -417,7 +438,9 @@ final class Core {
       Class<?>[] signature = new Class<?>[params.length];
       for (int i = 0; i < args.length; i++) {
         signature[i] = javaType(params[i]);
-        args[i] = host(args[i], params[i]);
+        if (signature[i] == Throwable.class && args[i] instanceof Vm.Obj error && vm.isInstance(error, params[i]))
+          args[i] = new GuestCause(error);
+        else args[i] = host(args[i], params[i]);
         // Kotlin implements immutable collections in the APK. Bulk operations on
         // host collections need the guest elements, including for an empty set.
         if (signature[i] == Collection.class && args[i] instanceof Vm.Obj collection
@@ -434,6 +457,15 @@ final class Core {
           || name.equals("wait") || name.startsWith("notify") || name.equals("setDefault"))
         throw new UnsupportedOperationException(owner + "." + key);
       Object target = peer(receiver);
+      // Guest subclasses keep their DEX identity when passed as arguments. Dispatch
+      // inherited collection operations to the peer created by the super constructor.
+      if (target instanceof Vm.Obj object && c.isInstance(object.data)
+          && (Map.class.isAssignableFrom(c) || Collection.class.isAssignableFrom(c) || Throwable.class.isAssignableFrom(c)))
+        target = object.data;
+      if (target instanceof Vm.Obj error && Throwable.class.isAssignableFrom(c) && vm.isInstance(error, owner)) {
+        if (key.equals("getMessage()Ljava/lang/String;")) return error.data instanceof String s ? s : null;
+        if (key.equals("getCause()Ljava/lang/Throwable;")) return null;
+      }
       if (c == AbstractList.class && target instanceof Vm.Obj guest && !guest.type.startsWith("Ljava/")
           && vm.hasMethod(guest, "size", "()I") && vm.hasMethod(guest, "get", "(I)Ljava/lang/Object;")) {
         target = new AbstractList<Object>() {
@@ -441,9 +473,12 @@ final class Core {
           public Object get(int i) { return vm.call(guest, "get", "(I)Ljava/lang/Object;", i); }
         };
       }
+      if (receiver instanceof Vm.Obj o && o.data instanceof ByteStream output
+          && OutputStream.class.isAssignableFrom(c)) target = output;
       if (receiver instanceof Vm.Obj o && o.data instanceof FilterInputStream input
           && InputStream.class.isAssignableFrom(c)) target = input;
       Object result = m.invoke(target, args);
+      if (result instanceof GuestCause cause) return cause.guest;
       if (result == target && receiver != null && Vm.reference(ret)) return receiver;
       return guest(vm, result, ret);
     } catch (InvocationTargetException e) {

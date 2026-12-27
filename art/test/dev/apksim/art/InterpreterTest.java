@@ -341,6 +341,11 @@ public final class InterpreterTest {
     Object handler = vm.construct(Loopers.HANDLER);
     Object message = vm.call(handler, "obtainMessage", "(I)" + Loopers.MESSAGE, 42);
     expect(handler, vm.call(message, "getTarget", "()" + Loopers.HANDLER));
+    Object copy = vm.callStatic(Loopers.MESSAGE, "obtain", "(" + Loopers.MESSAGE + ")" + Loopers.MESSAGE, message);
+    vm.call(message, "recycle", "()V");
+    expect(handler, vm.call(copy, "getTarget", "()" + Loopers.HANDLER));
+    expect(42, ((Vm.Obj) copy).fields.get("what"));
+    message = copy;
     expect(1, vm.call(handler, "sendMessageDelayed", "(" + Loopers.MESSAGE + "J)Z", message, 100L));
     if (!vm.framework.loopers.dispatch(vm.framework.now() + 200)) throw new AssertionError("message missing");
   }

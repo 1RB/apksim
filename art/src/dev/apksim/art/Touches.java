@@ -6,6 +6,71 @@ import dev.apksim.art.Vm.Obj;
 record Touches(int action, long down, long when, int x, int y, int radius, View view) {
   static final String TYPE = "Landroid/view/MotionEvent;";
 
+  static final class Gesture {
+    static final String TYPE = "Landroid/view/GestureDetector;";
+    static final String SIMPLE = "Landroid/view/GestureDetector$SimpleOnGestureListener;";
+    private static final String EVENT = "(" + Touches.TYPE + ")Z";
+    private static final String MOTION = "(" + Touches.TYPE + Touches.TYPE + "FF)Z";
+    private final Object listener;
+    private Obj first;
+    private Touches previous;
+    private boolean dragging, held;
+
+    private Gesture(Object listener) { this.listener = listener; }
+
+    private Object event(Vm vm, Obj event) {
+      Touches e = (Touches) event.data;
+      int action = e.action & 255;
+      if (action == 0) {
+        first = event;
+        previous = e;
+        dragging = held = false;
+        return vm.call(listener, "onDown", EVENT, first);
+      }
+      if (first == null) return 0;
+      Touches start = (Touches) first.data;
+      if (action == 3) { first = null; return 0; }
+      if (action == 2) {
+        dragging |= Math.hypot(e.x - start.x, e.y - start.y) > 16;
+        if (dragging && !held) {
+          int dx = previous.x - e.x, dy = previous.y - e.y;
+          previous = e;
+          return vm.call(listener, "onScroll", MOTION, first, event, Float.floatToIntBits(dx), Float.floatToIntBits(dy));
+        }
+      }
+      long elapsed = e.when - start.when;
+      if (!held && !dragging && elapsed >= 500) {
+        vm.call(listener, "onLongPress", "(" + Touches.TYPE + ")V", first);
+        held = true;
+      }
+      if (action == 1) {
+        Obj down = first;
+        first = null;
+        if (!held && !dragging) return vm.call(listener, "onSingleTapUp", EVENT, event);
+        if (!held && elapsed > 0) {
+          float factor = 1000f / elapsed, vx = (e.x - start.x) * factor, vy = (e.y - start.y) * factor;
+          if (Math.max(Math.abs(vx), Math.abs(vy)) >= 100)
+            return vm.call(listener, "onFling", MOTION, down, event, Float.floatToIntBits(vx), Float.floatToIntBits(vy));
+        }
+      }
+      return 0;
+    }
+
+    static Object invoke(Vm vm, Obj self, String method, Object[] args) {
+      return switch (method) {
+        case "<init>(Landroid/content/Context;Landroid/view/GestureDetector$OnGestureListener;)V",
+             "<init>(Landroid/content/Context;Landroid/view/GestureDetector$OnGestureListener;Landroid/os/Handler;)V" -> {
+          self.data = new Gesture(args[1]);
+          yield null;
+        }
+        case "<init>()V", "onLongPress(" + Touches.TYPE + ")V", "onShowPress(" + Touches.TYPE + ")V" -> null;
+        case "onDown" + EVENT, "onSingleTapUp" + EVENT, "onFling" + MOTION, "onScroll" + MOTION -> 0;
+        case "onTouchEvent" + EVENT -> ((Gesture) self.data).event(vm, (Obj) args[0]);
+        default -> throw new UnsupportedOperationException(TYPE + "." + method);
+      };
+    }
+  }
+
   static final class Scale {
     static final String TYPE = "Landroid/view/ScaleGestureDetector;";
     static final String SIMPLE = "Landroid/view/ScaleGestureDetector$SimpleOnScaleGestureListener;";

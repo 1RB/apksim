@@ -5,6 +5,13 @@ import java.util.*;
 
 /** Private SQLite databases scoped to one launch. Never pass guest filenames to the host library. */
 final class Database implements AutoCloseable {
+  private static final String PREFIX = "Landroid/database/sqlite/SQLite";
+  private static final String PROGRAM = PREFIX + "Program;";
+  private static final String STATEMENT = PREFIX + "Statement;";
+  private static final String QUERY = PREFIX + "Query;";
+  private static final String DRIVER = PREFIX + "CursorDriver;";
+  private static final String SQL_CURSOR = PREFIX + "Cursor;";
+  private static final String CLOSEABLE = PREFIX + "Closable;";
   private static final String HELPER = "Landroid/database/sqlite/SQLiteOpenHelper;";
   private static final String DB = "Landroid/database/sqlite/SQLiteDatabase;";
   private static final String VALUES = "Landroid/content/ContentValues;";
@@ -17,7 +24,7 @@ final class Database implements AutoCloseable {
 
   static boolean handles(String owner) {
     return switch (owner) {
-      case HELPER, DB, VALUES, CURSOR -> true;
+      case HELPER, DB, VALUES, CURSOR, PROGRAM, STATEMENT, QUERY, SQL_CURSOR, CLOSEABLE -> true;
       default -> false;
     };
   }
@@ -152,8 +159,71 @@ final class Database implements AutoCloseable {
   private static Object[] params(Object args) { return args == null ? new Object[0] : (Object[]) args; }
   private static String where(Object clause) { return clause == null || clause.equals("") ? "" : " WHERE " + clause; }
 
-  private Object database(Vm vm, Handle h, String name, Object[] a) {
+  private static final class Program {
+    private final Handle handle;
+    private final String sql;
+    private final List<Object> args = new ArrayList<>();
+    private boolean closed;
+    Program(Handle handle, String sql) { this.handle = handle; this.sql = sql; }
+
+    Table run() {
+      if (closed) throw new Vm.Thrown(new IllegalStateException("closed SQLite program"));
+      return handle.run(sql, args.toArray());
+    }
+
+    Object invoke(String name, Object[] a) {
+      if (name.equals("close")) { closed = true; args.clear(); return null; }
+      if (closed) throw new Vm.Thrown(new IllegalStateException("closed SQLite program"));
+      switch (name) {
+        case "bindNull", "bindString", "bindLong", "bindDouble", "bindBlob" -> {
+          int index = (int) a[0];
+          if (index <= 0 || index > 32766) throw new Vm.Thrown(new IllegalArgumentException("bind index " + index));
+          Object value = switch (name) {
+            case "bindNull" -> null;
+            case "bindDouble" -> Double.longBitsToDouble((long) a[1]);
+            case "bindBlob" -> ((byte[]) a[1]).clone();
+            default -> a[1];
+          };
+          while (args.size() < index) args.add(null);
+          args.set(index - 1, value);
+        }
+        case "clearBindings" -> Collections.fill(args, null);
+        case "execute" -> run();
+        case "executeInsert" -> {
+          Table t = run();
+          return t.changes == 0 ? -1L : t.lastId;
+        }
+        case "executeUpdateDelete" -> { return run().changes; }
+        case "simpleQueryForString", "simpleQueryForLong" -> {
+          Table t = run();
+          if (t.rows.isEmpty()) throw new Vm.Thrown(new Obj(PREFIX + "DoneException;"));
+          Object v = t.rows.get(0)[0];
+          if (name.equals("simpleQueryForString")) return Objects.toString(v, null);
+          return v == null ? 0L : v instanceof Number n ? n.longValue() : Long.parseLong(v.toString());
+        }
+        default -> throw new UnsupportedOperationException(PROGRAM + "." + name);
+      }
+      return null;
+    }
+  }
+
+  private Object database(Vm vm, Obj peer, Handle h, String name, Object[] a) {
     switch (name) {
+      case "compileStatement" -> {
+        Obj statement = vm.allocate(STATEMENT);
+        statement.data = new Program(h, (String) a[0]);
+        return statement;
+      }
+      case "rawQueryWithFactory" -> {
+        if (a.length > 4 && a[4] != null) throw new UnsupportedOperationException("query cancellation signal");
+        Program request = new Program(h, (String) a[1]);
+        Collections.addAll(request.args, params(a[2]));
+        if (a[0] == null) return cursor(request.run());
+        Obj query = vm.allocate(QUERY);
+        query.data = request;
+        return vm.call(a[0], "newCursor", "(" + DB + DRIVER + "Ljava/lang/String;" + QUERY + ")" + CURSOR,
+            peer, vm.allocate(DRIVER), a[3], query);
+      }
       case "execSQL" -> h.run((String) a[0], params(a.length == 1 ? null : a[1]));
       case "insert", "insertOrThrow", "replace", "replaceOrThrow" -> {
         Values v = (Values) ((Obj) a[2]).data;
@@ -178,11 +248,31 @@ final class Database implements AutoCloseable {
         return h.run("UPDATE " + quote((String) a[0]) + " SET " + columns + where(a[2]), values.toArray()).changes;
       }
       case "delete" -> { return h.run("DELETE FROM " + quote((String) a[0]) + where(a[1]), params(a[2])).changes; }
+      case "query" -> {
+        int first = a[0] instanceof Integer ? 1 : 0;
+        String[] columns = (String[]) a[first + 1];
+        StringBuilder sql = new StringBuilder("SELECT ");
+        if (first == 1 && (int) a[0] != 0) sql.append("DISTINCT ");
+        sql.append(columns == null || columns.length == 0 ? "*" : String.join(",", columns));
+        sql.append(" FROM ").append(a[first]).append(where(a[first + 2]));
+        String[] clauses = {" GROUP BY ", " HAVING ", " ORDER BY ", " LIMIT "};
+        for (int i = 0; i < clauses.length && first + 4 + i < a.length; i++)
+          if (a[first + 4 + i] instanceof String value && !value.isEmpty()) sql.append(clauses[i]).append(value);
+        Obj result = vm.allocate(CURSOR);
+        result.data = new Cursor(h.run(sql.toString(), params(a[first + 3])));
+        return result;
+      }
+      case "getVersion" -> { return ((Number) h.run("PRAGMA user_version").rows.get(0)[0]).intValue(); }
       case "rawQuery" -> {
         if (a.length > 2 && a[2] != null) throw new UnsupportedOperationException("query cancellation signal");
         Obj result = vm.allocate(CURSOR);
         result.data = new Cursor(h.run((String) a[0], params(a[1])));
         return result;
+      }
+      case "enableWriteAheadLogging", "isWriteAheadLoggingEnabled" -> { return 0; }
+      case "disableWriteAheadLogging" -> { return null; }
+      case "setMaxSqlCacheSize" -> {
+        if ((int) a[0] < 0 || (int) a[0] > 100) throw new Vm.Thrown(new IllegalArgumentException("SQL cache size"));
       }
       case "isOpen" -> { return h.closed ? 0 : 1; }
       case "close" -> h.close();
@@ -264,9 +354,18 @@ final class Database implements AutoCloseable {
     String name = method.substring(0, method.indexOf('('));
     try {
       if (owner.equals(VALUES)) return values(self, name, a);
-      if (owner.equals(CURSOR)) return ((Cursor) self.data).invoke(name, a);
-      if (owner.equals(DB)) return database(vm, (Handle) self.data, name, a);
+      if (self != null && self.data instanceof Program p) return p.invoke(name, a);
+      if (owner.equals(SQL_CURSOR) && name.equals("<init>")) {
+        self.data = new Cursor(((Program) ((Obj) a[a.length - 1]).data).run());
+        return null;
+      }
+      if (self != null && self.data instanceof Cursor c) return c.invoke(name, a);
+      if (owner.equals(DB) || owner.equals(CLOSEABLE) && self.data instanceof Handle)
+        return database(vm, self, (Handle) self.data, name, a);
       switch (method) {
+        case "getDatabaseName()Ljava/lang/String;": return ((Helper) self.data).name;
+        case "setWriteAheadLoggingEnabled(Z)V": return null; // In-memory private databases cannot use WAL.
+        case "<init>(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;ILandroid/database/DatabaseErrorHandler;)V":
         case "<init>(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V":
           if (a[2] != null) throw new UnsupportedOperationException("custom SQLite cursor factory");
           self.data = new Helper((String) a[1], (int) a[3]);

@@ -35,7 +35,7 @@ final class AndroidContext {
   private static final String TEXT_SERVICES = "Landroid/view/textservice/TextServicesManager;";
   private static final Map<String, String> SERVICES = Map.ofEntries(
       Map.entry("appwidget", WIDGET), Map.entry("jobscheduler", GuestJobs.SCHEDULER), Map.entry("activity", AM),
-      Map.entry("wifi", WIFI), Map.entry("display", DM), Map.entry("connectivity", NETWORK), Map.entry("user", USER), Map.entry("sensor", SENSORS),
+      Map.entry("shortcut", Shortcuts.MANAGER), Map.entry("wifi", WIFI), Map.entry("display", DM), Map.entry("connectivity", NETWORK), Map.entry("user", USER), Map.entry("sensor", SENSORS),
       Map.entry("uimode", UI), Map.entry("input_method", IMM), Map.entry("accessibility", ACCESSIBILITY),
       Map.entry("textservices", TEXT_SERVICES), Map.entry("location", "Landroid/location/LocationManager;"));
   private static final Set<String> NORMAL = Set.of("android.permission.VIBRATE", "android.permission.ACCESS_NETWORK_STATE",
@@ -195,7 +195,7 @@ final class AndroidContext {
         default -> throw new UnsupportedOperationException("Android layout field " + f);
       };
     }
-    if (receiver == null && (f.owner().equals("Landroid/widget/ImageView$ScaleType;") || f.owner().startsWith("Landroid/graphics/") && f.type().equals(f.owner())
+    if (receiver == null && (f.owner().equals("Landroid/text/Layout$Alignment;") || f.owner().equals("Landroid/widget/ImageView$ScaleType;") || f.owner().startsWith("Landroid/graphics/") && f.type().equals(f.owner())
         || f.owner().equals("Landroid/view/ViewOutlineProvider;") && f.type().equals(f.owner())
         || f.owner().equals("Landroid/view/View;") && f.type().equals("Landroid/util/Property;")))
       return vm.framework.graphics.constant(f.type(), f.name());
@@ -224,6 +224,7 @@ final class AndroidContext {
       case "Landroid/content/res/Configuration;.keyboardHidden", "Landroid/content/res/Configuration;.hardKeyboardHidden" -> 2;
       case "Landroid/content/res/Configuration;.smallestScreenWidthDp" -> Math.min(vm.framework.width, vm.framework.height) / 2;
       case "Landroid/content/res/Configuration;.fontScale" -> Float.floatToIntBits(1f);
+      case "Landroid/content/res/Configuration;.fontWeightAdjustment" -> 0;
       case "Landroid/content/res/Configuration;.screenWidthDp" -> vm.framework.width / 2;
       case "Landroid/content/res/Configuration;.screenHeightDp" -> vm.framework.height / 2;
       case "Landroid/content/res/Configuration;.orientation" -> tv ? 2 : 1;
@@ -406,6 +407,7 @@ final class AndroidContext {
       values.put("hardKeyboardHidden", 2);
       values.put("smallestScreenWidthDp", Math.min(vm.framework.width, vm.framework.height) / 2);
       values.put("fontScale", Float.floatToIntBits(1f));
+      values.put("fontWeightAdjustment", 0);
       values.put("screenWidthDp", vm.framework.width / 2);
       values.put("screenHeightDp", vm.framework.height / 2);
       values.put("orientation", vm.framework.tv ? 2 : 1);
@@ -454,6 +456,7 @@ final class AndroidContext {
           return packageItem("ApplicationInfo", pkg, 0);
         }
         case "getPackageName()Ljava/lang/String;" -> { return pkg; }
+        case "isRestricted()Z" -> { return 0; }
         case "getWindowManager()" + WM -> { return instance(WM); }
         case "createPackageContext(Ljava/lang/String;I)Landroid/content/Context;" -> {
           if (!pkg.equals(a[0])) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
@@ -552,6 +555,8 @@ final class AndroidContext {
       }
       // No platform tracing service is active on the standalone device.
       case "Landroid/os/Trace;.isEnabled()Z", "Landroid/os/Trace;.isTagEnabled(J)Z" -> { return 0; }
+      case "Landroid/os/Trace;.beginAsyncSection(Ljava/lang/String;I)V",
+           "Landroid/os/Trace;.endAsyncSection(Ljava/lang/String;I)V" -> { return null; }
       case "Landroid/os/Trace;.beginSection(Ljava/lang/String;)V", "Landroid/os/Trace;.endSection()V" -> { return null; }
       case CONFIG + ".getLayoutDirection()I" -> {
         return java.awt.ComponentOrientation.getOrientation(vm.resources.locale()).isLeftToRight() ? 0 : 1;
@@ -622,6 +627,7 @@ final class AndroidContext {
       case WIDGET + ".getInstance(Landroid/content/Context;)" + WIDGET -> { return instance(WIDGET); }
       // Fresh installs have no home-screen widget instances.
       case WIDGET + ".getAppWidgetIds(Landroid/content/ComponentName;)[I" -> { return new int[0]; }
+      case AM + ".isLowRamDevice()Z" -> { return 0; }
       case AM + ".getMemoryClass()I", AM + ".getLargeMemoryClass()I" -> {
         return (int) (Runtime.getRuntime().maxMemory() >>> 20);
       }
@@ -671,6 +677,27 @@ final class AndroidContext {
       case PM + ".getPackageInfo(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;" -> {
         if (!pkg.equals(a[0])) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
         return vm.allocate("Landroid/content/pm/PackageInfo;");
+      }
+      case "Landroid/media/RingtoneManager;.getDefaultUri(I)Landroid/net/Uri;" -> {
+        int type = (int) a[0];
+        String setting = (type & 1) != 0 ? "ringtone" : (type & 2) != 0 ? "notification_sound"
+            : (type & 4) != 0 ? "alarm_alert" : null;
+        return setting == null ? null : Extras.uri(java.net.URI.create("content://settings/system/" + setting));
+      }
+      case "Landroid/media/RingtoneManager;.getRingtone(Landroid/content/Context;Landroid/net/Uri;)Landroid/media/Ringtone;" -> {
+        if (a[1] == null) return null;
+        Obj result = vm.allocate("Landroid/media/Ringtone;");
+        result.data = ((Obj) a[1]).data;
+        return result;
+      }
+      case "Landroid/media/Ringtone;.getTitle(Landroid/content/Context;)Ljava/lang/String;" -> {
+        var uri = (java.net.URI) self.data;
+        return switch (uri.toString()) {
+          case "content://settings/system/alarm_alert" -> "Default alarm sound";
+          case "content://settings/system/notification_sound" -> "Default notification sound";
+          case "content://settings/system/ringtone" -> "Default ringtone";
+          default -> uri.getPath() == null ? "" : uri.getPath().substring(uri.getPath().lastIndexOf('/') + 1);
+        };
       }
       case "Landroid/text/format/DateFormat;.getDateFormat(Landroid/content/Context;)Ljava/text/DateFormat;" -> {
         return java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT, vm.resources.locale());

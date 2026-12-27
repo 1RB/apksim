@@ -29,6 +29,8 @@ final class Framework {
   private static final String EVENT = "Landroid/view/KeyEvent;";
   private static final String INSETS = "Landroid/view/WindowInsets;";
   private static final String CONTROLLER = "Landroid/view/WindowInsetsController;";
+  private record Face(String name, int style) {}
+  private static final String TYPEFACE = "Landroid/graphics/Typeface;";
   private static final String DIALOG = "Landroid/app/AlertDialog;";
   private static final String BUILDER = "Landroid/app/AlertDialog$Builder;";
   private static final String COMPONENT = "Landroid/content/ComponentName;";
@@ -68,10 +70,16 @@ final class Framework {
       case "Landroid/widget/ImageButton;" -> "Landroid/widget/ImageView;";
       case "Landroid/widget/CheckBox;", "Landroid/widget/RadioButton;", "Landroid/widget/Switch;" -> "Landroid/widget/CompoundButton;";
       case "Landroid/widget/CompoundButton;" -> "Landroid/widget/Button;";
-      case "Landroid/widget/ImageView;", "Landroid/view/ViewStub;", "Landroid/widget/ProgressBar;",
+      case "Landroid/widget/Space;", "Landroid/widget/ImageView;", "Landroid/view/ViewStub;", "Landroid/widget/ProgressBar;",
            "Landroid/view/ViewGroup;", "Landroid/widget/TextView;", GuestGraphics.TEXTURE, GuestSurface.VIEW -> VIEW;
       case Drawables.RIPPLE -> Drawables.LAYERS;
-      case Drawables.LAYERS, Drawables.INSET, Drawables.BITMAP, Drawables.GRADIENT, Drawables.SHAPE, "Landroid/graphics/drawable/ColorDrawable;", "Landroid/graphics/drawable/VectorDrawable;" -> Drawables.BASE;
+      case "Landroid/util/FloatProperty;", "Landroid/util/IntProperty;" -> "Landroid/util/Property;";
+      case "Landroid/graphics/drawable/DrawableWrapper;", Drawables.LAYERS, Drawables.INSET, Drawables.BITMAP, Drawables.GRADIENT, Drawables.SHAPE, "Landroid/graphics/drawable/ColorDrawable;", "Landroid/graphics/drawable/VectorDrawable;" -> Drawables.BASE;
+      case "Landroid/database/sqlite/SQLiteStatement;", "Landroid/database/sqlite/SQLiteQuery;" ->
+          "Landroid/database/sqlite/SQLiteProgram;";
+      case "Landroid/database/sqlite/SQLiteProgram;", "Landroid/database/sqlite/SQLiteDatabase;" ->
+          "Landroid/database/sqlite/SQLiteClosable;";
+      case "Landroid/database/sqlite/SQLiteCursor;" -> "Landroid/database/Cursor;";
       case "Landroid/text/TextPaint;" -> "Landroid/graphics/Paint;";
       case Shader.TYPE -> "Landroid/graphics/Shader;";
       case "Landroid/graphics/BlurMaskFilter;" -> "Landroid/graphics/MaskFilter;";
@@ -100,12 +108,12 @@ final class Framework {
     Obj intent;
     Obj attributes = vm.allocate("Landroid/view/WindowManager$LayoutParams;");
     final Obj controller = vm.allocate(CONTROLLER);
-    Obj backDispatcher, component;
+    Obj backDispatcher, component, taskDescription;
     Object callback, title;
     int label;
     String parentActivity;
     final List<BackCallback> backCallbacks = new ArrayList<>();
-    int statusBarColor, navigationBarColor, appearance, theme;
+    int statusBarColor, navigationBarColor, navigationDivider, appearance, theme;
     boolean decorFits, statusContrast, navigationContrast;
     View focus;
     Alert alert;
@@ -171,11 +179,16 @@ final class Framework {
     final Obj window = vm.allocate("Landroid/view/Window;");
     final View title, message;
     Runnable cancel;
+    Obj dialog, context, background;
+    Object callback, onCancel, onDismiss, onKey;
+    boolean created, cancelable = true, outside;
+    int features;
     View content;
     int flags;
 
     Alert(Screen screen) {
       this.screen = screen;
+      context = screen.activity;
       window.data = this;
       overlay = new View(vm.allocate("Landroid/widget/LinearLayout;"), "Landroid/widget/LinearLayout;", screen.activity);
       overlay.vertical = true;
@@ -195,7 +208,15 @@ final class Framework {
     }
 
     void show() {
+      if (screen.alert == this) return;
       if (screen.alert != null) throw new UnsupportedOperationException("multiple alerts");
+      if (dialog != null) {
+        if (!created) {
+          created = true;
+          vm.call(dialog, "onCreate", "(Landroid/os/Bundle;)V", (Object) null);
+        }
+        vm.call(dialog, "onStart", "()V");
+      }
       screen.alert = this;
       screen.decor.add(overlay, null);
       // A newly attached modal takes focus. The UI turn below reconciles its visibility with the
@@ -210,6 +231,10 @@ final class Framework {
       screen.decor.children.remove(overlay);
       overlay.parent = null;
       screen.alert = null;
+      if (dialog != null) {
+        vm.call(dialog, "onStop", "()V");
+        if (onDismiss != null) vm.call(onDismiss, "onDismiss", "(Landroid/content/DialogInterface;)V", dialog);
+      }
       if (screen.resumed) screen.windowFocus(true);
       dirty = true;
     }
@@ -219,13 +244,42 @@ final class Framework {
         case "setTitle(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;" -> title.text = text(args[0]);
         case "setMessage(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;" -> message.text = text(args[0]);
         case "getWindow()Landroid/view/Window;" -> { return window; }
+        case "getContext()Landroid/content/Context;" -> { return context; }
+        case "getCallback()Landroid/view/Window$Callback;" -> { return callback; }
+        case "setCallback(Landroid/view/Window$Callback;)V" -> callback = args[0];
+        case "isShowing()Z" -> { return bit(screen.alert == this); }
+        case "setCancelable(Z)V" -> cancelable = (int) args[0] != 0;
+        case "setCanceledOnTouchOutside(Z)V" -> { outside = (int) args[0] != 0; if (outside) cancelable = true; }
+        case "setOnCancelListener(Landroid/content/DialogInterface$OnCancelListener;)V" -> onCancel = args[0];
+        case "setOnDismissListener(Landroid/content/DialogInterface$OnDismissListener;)V" -> onDismiss = args[0];
+        case "setOnKeyListener(Landroid/content/DialogInterface$OnKeyListener;)V" -> onKey = args[0];
+        case "onCreate(Landroid/os/Bundle;)V", "onStart()V", "onStop()V", "onContentChanged()V" -> { return null; }
+        case "getOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;" -> {
+          return vm.call(screen.activity, "getOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;");
+        }
+        case "requestWindowFeature(I)Z", "requestFeature(I)Z" -> { features |= 1 << (int) args[0]; return 1; }
+        case "hasFeature(I)Z" -> { return bit((features & 1 << (int) args[0]) != 0); }
+        case "setFlags(II)V" -> flags = (flags & ~(int) args[1]) | ((int) args[0] & (int) args[1]);
+        case "setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V" -> {
+          background = (Obj) args[0];
+          if (content != null) content.backgroundDrawable = background;
+        }
+        case "findViewById(I)Landroid/view/View;" -> {
+          View result = overlay.find((int) args[0]);
+          return result == null ? null : result.peer;
+        }
+        case "cancel()V" -> {
+          if (onCancel != null) vm.call(onCancel, "onCancel", "(Landroid/content/DialogInterface;)V", dialog);
+          dismiss();
+        }
         case "getDecorView()Landroid/view/View;" -> { return overlay.peer; }
         case "setContentView(Landroid/view/View;)V" -> {
           for (View child : overlay.children) child.parent = null;
           overlay.children.clear();
           content = view(args[0]);
           if (content.background == 0) content.background = 0xffffffff;
-          overlay.add(content, new View.Params(-2, -2, 0));
+          if (background != null) content.backgroundDrawable = background;
+          overlay.add(content, new View.Params(dialog == null ? -2 : width * 9 / 10, -2, 0));
         }
         case "setLayout(II)V" -> {
           if (content == null) throw unsupported(self.type, method);
@@ -450,14 +504,44 @@ final class Framework {
 
   int imeInset() { return ime ? height / 3 : 0; }
 
+  private static final String TEXT_CLOCK = "Landroid/widget/TextClock;";
+  private final List<View> clocks = new ArrayList<>();
+  private long nextSecond;
+
+  private boolean refreshClock(View v, long time) {
+    View.TextState state = v.textState();
+    Locale locale = vm.resources.locale();
+    var formatter = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, locale);
+    boolean h24 = formatter instanceof java.text.SimpleDateFormat f && f.toPattern().matches(".*[Hk].*");
+    String pattern = h24 ? state.clock24 : state.clock12;
+    if (pattern == null) pattern = h24 ? state.clock12 : state.clock24;
+    if (pattern != null) {
+      try { formatter = new java.text.SimpleDateFormat(pattern, locale); }
+      catch (IllegalArgumentException unsupported) { /* fall back to the system time pattern */ }
+    }
+    if (state.zone != null) formatter.setTimeZone(java.util.TimeZone.getTimeZone(state.zone));
+    String value = formatter.format(new java.util.Date(time));
+    if (v.text.equals(value)) return false;
+    v.change(value);
+    return true;
+  }
+
   long nextDelay() {
     if (compose.pending()) return 0;
     if (dirty || modalAttached || !pending.isEmpty() || !closing.isEmpty() || !finished() && stack.element().recreate) return 0;
-    return Math.min(graphics.delay(now()), Math.min(loopers.delay(now()), compose.effects.delay()));
+    long delay = Math.min(graphics.delay(now()), Math.min(loopers.delay(now()), compose.effects.delay()));
+    return clocks.isEmpty() ? delay : Math.min(delay, Math.max(0, nextSecond - System.currentTimeMillis()));
   }
 
   void tick() {
     if (posted.getAndSet(false)) dirty = true;
+    if (!clocks.isEmpty()) {
+      long now = System.currentTimeMillis();
+      if (now >= nextSecond || now + 1000 < nextSecond) {
+        nextSecond = now - now % 1000 + 1000;
+        for (View v : List.copyOf(clocks)) dirty |= refreshClock(v, now);
+      }
+    }
     // Bound a turn so a runnable that reposts itself cannot starve control.
     for (int i = 0; i < 64 && !finished(); i++) {
       if (modalAttached) {
@@ -543,6 +627,17 @@ final class Framework {
       }
       if (method.equals("getType()I")) return self.data;
     }
+    if (owner.equals("Landroid/app/ActivityManager$TaskDescription;")) {
+      switch (method) {
+        case "<init>(Ljava/lang/String;II)V", "<init>(Ljava/lang/String;Landroid/graphics/Bitmap;I)V" -> self.data = a.clone();
+        case "getLabel()Ljava/lang/String;" -> { return ((Object[]) self.data)[0]; }
+        case "getPrimaryColor()I" -> { return ((Object[]) self.data)[2]; }
+        case "getIcon()Landroid/graphics/Bitmap;" -> { return ((Object[]) self.data)[1] instanceof Obj icon ? icon : null; }
+        case "getIconResource()I" -> { return ((Object[]) self.data)[1] instanceof Integer icon ? icon : 0; }
+        default -> throw new UnsupportedOperationException(owner + "." + method);
+      }
+      return null;
+    }
     if (owner.equals("Landroid/view/Gravity;")) return Measurements.gravity(vm, method, a);
     if (owner.equals(Measurements.SPEC)) return Measurements.spec(method, a);
     if (self == null) {
@@ -580,6 +675,28 @@ final class Framework {
         }
       }
     }
+    if (owner.equals(Shortcuts.BUILDER) || owner.equals(Shortcuts.INFO) || owner.equals(Shortcuts.MANAGER) || owner.equals(Shortcuts.ICON))
+      return Shortcuts.invoke(owner, self, method, a);
+    if (owner.equals("Landroid/text/StaticLayout;") && method.equals(
+        "<init>(Ljava/lang/CharSequence;Landroid/text/TextPaint;ILandroid/text/Layout$Alignment;FFZ)V")) {
+      self.data = GuestText.Lines.measure((CharSequence) a[0], (Obj) a[1], (int) a[2]);
+      return null;
+    }
+    if (self != null && self.data instanceof GuestText.Lines lines) {
+      switch (method) {
+        case "getLineCount()I" -> { return lines.widths().size(); }
+        case "getLineWidth(I)F" -> { return Float.floatToIntBits(lines.widths().get((int) a[0])); }
+        case "getPaint()Landroid/text/TextPaint;" -> { return lines.paint(); }
+      }
+    }
+    if (owner.equals("Landroid/text/Layout;") && self != null && self.data instanceof View v) {
+      switch (method) {
+        case "getLineWidth(I)F" -> { return Float.floatToIntBits(v.textWidth(v.text.split("\\n", -1)[(int) a[0]])); }
+        case "getPaint()Landroid/text/TextPaint;" -> { return vm.call(v.peer, "getPaint", "()Landroid/text/TextPaint;"); }
+      }
+    }
+    if (owner.equals("Landroid/content/res/Resources;") && method.equals("getSystem()Landroid/content/res/Resources;"))
+      return context.instance(owner);
     if (owner.equals(Layouts.INFLATER)) return Layouts.invoke(vm, self, method, a);
     if (owner.equals(FrameCallbacks.CHOREOGRAPHER) || owner.equals(FrameCallbacks.DATA) || owner.equals(FrameCallbacks.TIMELINE))
       return frameCallbacks.invoke(vm, self, method, a);
@@ -591,7 +708,7 @@ final class Framework {
         || method.equals("getSystemService(Ljava/lang/String;)Ljava/lang/Object;") && "layout_inflater".equals(a[0])
         || method.equals("getSystemService(Ljava/lang/Class;)Ljava/lang/Object;") && a[0] instanceof Vm.Type t
             && t.descriptor().equals(Layouts.INFLATER))
-      return Layouts.from(vm, self.data instanceof Screen screen ? screen.activity : self);
+      return Layouts.from(vm, self.data instanceof Screen screen ? screen.activity : self.data instanceof Alert alert ? alert.context : self);
     if (method.equals("loadStateListAnimator(Landroid/content/Context;I)Landroid/animation/StateListAnimator;"))
       return graphics.loadStateList((int) a[1]);
     if (method.equals("mergeDrawableStates([I[I)[I")) {
@@ -607,6 +724,32 @@ final class Framework {
       return graphics.interpolator(owner, method, self, a);
     if (owner.equals(Scrolling.CONFIG) || owner.equals(Scrolling.OVER) || owner.equals(Scrolling.SCROLLER) || owner.equals(Scrolling.EDGE))
       return Scrolling.invoke(vm, owner, self, method, a);
+    if (owner.equals("Landroid/util/FloatProperty;") || owner.equals("Landroid/util/IntProperty;")
+        || owner.equals("Landroid/util/Property;")) {
+      switch (method) {
+        case "<init>(Ljava/lang/String;)V", "<init>(Ljava/lang/Class;Ljava/lang/String;)V" -> {
+          self.data = a[a.length - 1];
+          return null;
+        }
+        case "getName()Ljava/lang/String;" -> { return self.data; }
+      }
+    }
+    if (owner.equals(TYPEFACE)) {
+      Face face = self != null && self.data instanceof Face f ? f : null;
+      switch (method) {
+        case "create(Ljava/lang/String;I)" + TYPEFACE, "create(" + TYPEFACE + "I)" + TYPEFACE,
+             "create(" + TYPEFACE + "IZ)" + TYPEFACE -> {
+          Object source = a[0] instanceof Obj o ? o.data : a[0];
+          int style = a.length == 2 ? (int) a[1] : ((int) a[1] >= 600 ? 1 : 0) | ((int) a[2] << 1);
+          Obj result = vm.allocate(TYPEFACE);
+          result.data = new Face(source instanceof Face parent ? parent.name : Objects.toString(source, "DEFAULT"), style);
+          return result;
+        }
+        case "getStyle()I" -> { return face == null ? 0 : face.style; }
+        case "isBold()Z" -> { return face == null ? 0 : face.style & 1; }
+        case "isItalic()Z" -> { return face == null ? 0 : face.style >> 1 & 1; }
+      }
+    }
     if (owner.equals(Shader.TYPE)) return Shader.invoke(self, method, a);
     if (owner.equals("Landroid/util/SparseBooleanArray;") || owner.equals("Landroid/util/SparseIntArray;")
         || owner.equals("Landroid/util/SparseArray;") || owner.equals("Landroid/util/LongSparseArray;"))
@@ -636,6 +779,7 @@ final class Framework {
         || owner.startsWith("Landroid/animation/") && (self != null || name.equals("ofFloat") || name.equals("ofInt"))
         || owner.equals("Landroid/view/ViewTreeObserver;")
         || owner.equals("Landroid/view/ViewOutlineProvider;")) return graphics.invoke(owner, self, method, a);
+    if (owner.equals(Touches.Gesture.TYPE) || owner.equals(Touches.Gesture.SIMPLE)) return Touches.Gesture.invoke(vm, self, method, a);
     if (owner.equals(Touches.Scale.TYPE) || owner.equals(Touches.Scale.SIMPLE)) return Touches.Scale.invoke(vm, self, method, a);
     if (owner.equals(Touches.TYPE)) return Touches.invoke(self, method, a);
     if (Database.handles(owner)) return database.invoke(vm, owner, method, self, a);
@@ -711,8 +855,23 @@ final class Framework {
              "Landroid/content/BroadcastReceiver;", "Landroid/view/View$AccessibilityDelegate;", "Landroid/database/DataSetObserver;",
              ACTIVITY, APPLICATION, "Landroid/view/animation/Animation;", "Landroid/text/Editable$Factory;", "Landroid/app/Fragment;", "Landroid/widget/ArrayAdapter;" -> { return null; }
         case BUILDER, "Landroid/app/Dialog;" -> {
-          if (!(((Obj) a[0]).data instanceof Screen screen)) throw unsupported(owner, method);
-          self.data = new Alert(screen);
+          Obj base = (Obj) a[0];
+          while (base.data instanceof Obj parent && vm.isInstance(parent, "Landroid/content/Context;")) base = parent;
+          if (!(base.data instanceof Screen screen)) throw unsupported(owner, method);
+          Alert alert = new Alert(screen);
+          self.data = alert;
+          if (owner.equals("Landroid/app/Dialog;")) {
+            alert.dialog = self;
+            alert.overlay.id = 0x01020002; // android.R.id.content before a guest delegate installs its decor
+            for (View child : alert.overlay.children) child.parent = null;
+            alert.overlay.children.clear();
+            alert.callback = self;
+            alert.context = (Obj) a[0];
+            if (a.length == 2 && (int) a[1] != 0) {
+              alert.context = vm.allocate("Landroid/view/ContextThemeWrapper;");
+              vm.call(alert.context, "<init>", "(Landroid/content/Context;I)V", a);
+            }
+          }
           return null;
         }
         case "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;",
@@ -725,6 +884,7 @@ final class Framework {
       if (vm.isInstance(self, VIEW)) {
         View view = new View(self, owner, a[0]);
         graphics.created(view);
+        if (owner.equals(TEXT_CLOCK)) refreshClock(view, System.currentTimeMillis());
         if (owner.equals("Landroid/widget/ScrollView;")) view.onScroll = dy -> scroll(view, view.scrollX, view.scrollY + dy);
         return null;
       }
@@ -828,6 +988,7 @@ final class Framework {
           return screen.title;
         }
         case "setTitle(Ljava/lang/CharSequence;)V" -> screen.title = a[0];
+        case "setTaskDescription(Landroid/app/ActivityManager$TaskDescription;)V" -> screen.taskDescription = (Obj) a[0];
         case "setTitle(I)V" -> screen.title = vm.resources.text((int) a[0]);
         case "attachBaseContext(Landroid/content/Context;)V" -> screen.base = (Obj) a[0];
         case "getBaseContext()Landroid/content/Context;" -> { return screen.base; }
@@ -843,8 +1004,16 @@ final class Framework {
         case "setStatusBarContrastEnforced(Z)V" -> screen.statusContrast = (int) a[0] != 0;
         case "setStatusBarColor(I)V" -> screen.statusBarColor = (int) a[0];
         case "getStatusBarColor()I" -> { return screen.statusBarColor; }
+        case "setNavigationBarDividerColor(I)V" -> screen.navigationDivider = (int) a[0];
+        case "getNavigationBarDividerColor()I" -> { return screen.navigationDivider; }
         case "setNavigationBarColor(I)V" -> screen.navigationBarColor = (int) a[0];
         case "getNavigationBarColor()I" -> { return screen.navigationBarColor; }
+        case "addFlags(I)V", "clearFlags(I)V", "setFlags(II)V" -> {
+          if (screen.attributes.fields == null) screen.attributes.fields = new java.util.HashMap<>();
+          int flags = (int) screen.attributes.fields.getOrDefault("flags", 0);
+          int mask = a.length == 2 ? (int) a[1] : (int) a[0];
+          screen.attributes.fields.put("flags", (flags & ~mask) | (name.equals("clearFlags") ? 0 : (int) a[0] & mask));
+        }
         case "getAttributes()Landroid/view/WindowManager$LayoutParams;" -> { return screen.attributes; }
         case "setAttributes(Landroid/view/WindowManager$LayoutParams;)V" -> screen.attributes = (Obj) a[0];
         case "setContentView(I)V" -> {
@@ -1020,6 +1189,10 @@ final class Framework {
     if (v.attached == attached) return;
     if (!attached && v.layer != null && v.layer.surface != null) v.layer.surface.detach();
     v.attached = attached;
+    if (vm.isInstance(v.peer, TEXT_CLOCK)) {
+      if (attached) clocks.add(v);
+      else clocks.remove(v);
+    }
     if (v.attachListeners != null) for (Object listener : List.copyOf(v.attachListeners)) {
       vm.call(listener, attached ? "onViewAttachedToWindow" : "onViewDetachedFromWindow", "(Landroid/view/View;)V", v.peer);
     }
@@ -1200,7 +1373,13 @@ final class Framework {
       }
       case "getLayoutParams()Landroid/view/ViewGroup$LayoutParams;" -> { return v.layoutParams; }
       case "setLayoutParams(Landroid/view/ViewGroup$LayoutParams;)V" -> v.params((Obj) a[0]);
-      case "requestLayout()V" -> { if (v.layoutParams != null) v.params(v.layoutParams); }
+      case "requestLayout()V" -> {
+        for (View node = v; node != null; node = node.parent) node.layoutRequested = true;
+        if (v.layoutParams != null) v.params(v.layoutParams);
+      }
+      case "forceLayout()V" -> v.layoutRequested = true;
+      case "isLayoutRequested()Z" -> { return bit(v.layoutRequested); }
+      case "getBaseline()I" -> { return v.text.isEmpty() ? -1 : v.padTop + v.textSize; }
       case "scrollBy(II)V" -> scroll(v, v.scrollX + (int) a[0], v.scrollY + (int) a[1]);
       case "scrollTo(II)V" -> scroll(v, (int) a[0], (int) a[1]);
       case "getScrollX()I" -> { return v.scrollX; }
@@ -1338,6 +1517,17 @@ final class Framework {
       case "setOnEditorActionListener(Landroid/widget/TextView$OnEditorActionListener;)V" -> v.textState().editorListener = a[0];
       case "setEditableFactory(Landroid/text/Editable$Factory;)V" -> v.textState().editableFactory = a[0];
       case "getEditableText()Landroid/text/Editable;" -> { return v.edit ? v.text : null; }
+      case "onCheckIsTextEditor()Z" -> { return bit(v.edit && v.textState().inputType != 0); }
+      case "setScrollIndicators(I)V", "setScrollIndicators(II)V" -> {
+        int mask = a.length == 2 ? (int) a[1] : -1;
+        v.scrollIndicators = (v.scrollIndicators & ~mask) | ((int) a[0] & mask);
+      }
+      case "getScrollIndicators()I" -> { return v.scrollIndicators; }
+      case "setFilters([Landroid/text/InputFilter;)V" -> v.textState().filters = a[0];
+      case "getFilters()[Landroid/text/InputFilter;" -> {
+        if (v.textState().filters == null) v.textState().filters = Interpreter.newArray(vm, "[Landroid/text/InputFilter;", 0);
+        return v.textState().filters;
+      }
       case "getTransformationMethod()Landroid/text/method/TransformationMethod;" -> {
         View.TextState state = v.textState();
         if (state.transform == null && v.password)
@@ -1348,6 +1538,10 @@ final class Framework {
         v.textState().transform = a[0];
         v.password = vm.isInstance(a[0], "Landroid/text/method/PasswordTransformationMethod;");
       }
+      case "setCompoundDrawablePadding(I)V" -> v.textState().compoundPadding = (int) a[0];
+      case "getCompoundDrawablePadding()I" -> { return v.textState().compoundPadding; }
+      case "getTextAlignment()I" -> { return v.textState().alignment; }
+      case "setTextAlignment(I)V" -> v.textState().alignment = (int) a[0];
       case "getCompoundDrawables()[" + Drawables.BASE, "getCompoundDrawablesRelative()[" + Drawables.BASE -> {
         Object[] result = (Object[]) Interpreter.newArray(vm, "[" + Drawables.BASE, 4);
         Object[] compound = v.textState().compound;
@@ -1368,9 +1562,32 @@ final class Framework {
       case "setTypeface(Landroid/graphics/Typeface;)V", "setTypeface(Landroid/graphics/Typeface;I)V" -> {
         v.textState().typeface = a[0];
         if (a.length > 1) v.bold = ((int) a[1] & 1) != 0;
+        else if (a[0] instanceof Obj o && o.data instanceof Face face) v.bold = (face.style & 1) != 0;
       }
       case "getPaintFlags()I" -> { return v.textState().paintFlags; }
       case "setPaintFlags(I)V" -> v.textState().paintFlags = (int) a[0];
+      case "setFormat12Hour(Ljava/lang/CharSequence;)V", "setFormat24Hour(Ljava/lang/CharSequence;)V", "setTimeZone(Ljava/lang/String;)V" -> {
+        String format = a[0] == null ? null : a[0].toString();
+        if (method.startsWith("setFormat12")) v.textState().clock12 = format;
+        else if (method.startsWith("setFormat24")) v.textState().clock24 = format;
+        else v.textState().zone = format;
+        refreshClock(v, System.currentTimeMillis());
+      }
+      case "getFormat12Hour()Ljava/lang/CharSequence;" -> { return v.textState().clock12; }
+      case "getFormat24Hour()Ljava/lang/CharSequence;" -> { return v.textState().clock24; }
+      case "getTimeZone()Ljava/lang/String;" -> { return v.textState().zone; }
+      case "getLineCount()I" -> { return Math.min(v.maxLines, 1 + (int) v.text.chars().filter(c -> c == '\n').count()); }
+      case "getLayout()Landroid/text/Layout;" -> {
+        Obj layout = vm.allocate("Landroid/text/Layout;");
+        layout.data = v;
+        return layout;
+      }
+      case "getPaint()Landroid/text/TextPaint;" -> {
+        Obj paint = vm.allocate("Landroid/text/TextPaint;");
+        vm.call(paint, "<init>", "()V");
+        vm.call(paint, "setTextSize", "(F)V", Float.floatToIntBits(v.textSize));
+        return paint;
+      }
       case "getTextSize()F" -> { return Float.floatToIntBits(v.textSize); }
       case "setTextSize(IF)V" -> v.textSize = Math.round(Float.intBitsToFloat((int) a[1]) * ((int) a[0] == 0 ? 1 : 2));
       case "setAllCaps(Z)V" -> v.allCaps = (int) a[0] != 0;
@@ -1419,6 +1636,8 @@ final class Framework {
         if (v.image != null) vm.call(v.image, "setColorFilter", "(Landroid/graphics/ColorFilter;)V", v.imageFilter);
       }
       case "getColorFilter()Landroid/graphics/ColorFilter;" -> { return v.imageFilter; }
+      case "setLinkTextColor(I)V" -> v.textState().linkColor = (int) a[0];
+      case "getLinkTextColors()" + Colors.LIST -> { return Colors.single(v.textState().linkColor); }
       case "setHintTextColor(I)V" -> v.hintColor = (int) a[0];
       case "getCurrentHintTextColor()I" -> { return v.hintColor; }
       case "getDrawable()" + Drawables.BASE -> { return v.image; }
@@ -1494,6 +1713,11 @@ final class Framework {
         return 1;
       }
       case "isFocused()Z" -> { return bit(!stack.isEmpty() && stack.element().focus == v); }
+      case "getFocusedChild()Landroid/view/View;" -> {
+        View current = stack.isEmpty() ? null : stack.element().focus;
+        while (current != null && current.parent != v) current = current.parent;
+        return current != null ? current.peer : null;
+      }
       case "hasFocus()Z", "findFocus()Landroid/view/View;", "clearFocus()V" -> {
         View focus = stack.isEmpty() ? null : stack.element().focus;
         View ancestor = focus;
@@ -1569,7 +1793,9 @@ final class Framework {
     }
     Screen s = stack.element();
     if (s.alert != null) {
-      if (s.alert.cancel != null) s.alert.cancel.run();
+      if (!s.alert.cancelable) return;
+      if (s.alert.dialog != null) vm.call(s.alert.dialog, "cancel", "()V");
+      else if (s.alert.cancel != null) s.alert.cancel.run();
       else s.alert.dismiss();
       return;
     }

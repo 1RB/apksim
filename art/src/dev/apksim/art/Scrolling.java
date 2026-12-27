@@ -38,6 +38,7 @@ final class Scrolling {
       return switch (method) {
         case "get(Landroid/content/Context;)" + CONFIG -> vm.allocate(CONFIG);
         case "getScaledHorizontalScrollFactor()F", "getScaledVerticalScrollFactor()F" -> Float.floatToIntBits(96f);
+        case "getScaledWindowTouchSlop()I" -> 32;
         case "getScaledTouchSlop()I" -> 16;
         case "getScaledPagingTouchSlop()I" -> 32;
         case "getScaledDoubleTapSlop()I" -> 200;

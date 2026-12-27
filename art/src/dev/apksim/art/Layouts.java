@@ -328,9 +328,21 @@ final class Layouts {
       target.fields.put("gravity", inflater.dimension(attrs, "layout_gravity", 0));
       if (target.type.equals("Landroid/widget/RelativeLayout$LayoutParams;")) {
         for (String rule : new String[]{"above", "below", "alignParentBottom", "alignParentEnd",
-            "alignParentRight", "centerInParent", "centerHorizontal", "centerVertical"}) {
+            "alignParentRight", "centerInParent", "centerHorizontal", "centerVertical",
+            "alignTop", "alignBottom", "alignLeft", "alignRight", "alignStart", "alignEnd",
+            "toStartOf", "toEndOf", "toLeftOf", "toRightOf"}) {
           Attr attr = attrs.byName("layout_" + rule);
-          if (attr != null) target.fields.put(rule, attr.value.data());
+          if (attr != null) {
+            // RelativeLayout's start and end rules follow the guest's LTR layout direction.
+            String field = switch (rule) {
+              case "toLeftOf", "toStartOf" -> "leftOf";
+              case "toRightOf", "toEndOf" -> "rightOf";
+              case "alignStart" -> "alignLeft";
+              case "alignEnd" -> "alignRight";
+              default -> rule;
+            };
+            target.fields.put(field, attr.value.data());
+          }
         }
       }
     } else if (args.length >= 2 && args[0] instanceof Integer w && args[1] instanceof Integer h) {

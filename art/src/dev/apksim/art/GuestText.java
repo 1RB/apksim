@@ -8,6 +8,24 @@ final class GuestText implements CharSequence {
   static final String BUILDER = "Landroid/text/SpannableStringBuilder;";
   static final String INPUT = "Landroid/view/inputmethod/BaseInputConnection;";
   static final String SELECTION = "Landroid/text/Selection;";
+  record Lines(Obj paint, java.util.List<Float> widths) {
+    static Lines measure(CharSequence content, Obj paint, int width) {
+      var ink = (GuestCanvas.Ink) paint.data;
+      var font = new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, 1).deriveFont(ink.textSize);
+      var metrics = new java.awt.font.FontRenderContext(null, ink.aa, true);
+      var widths = new java.util.ArrayList<Float>();
+      for (String paragraph : content.toString().split("\\n", -1)) {
+        if (paragraph.isEmpty()) { widths.add(0f); continue; }
+        var text = new java.text.AttributedString(paragraph);
+        text.addAttribute(java.awt.font.TextAttribute.FONT, font);
+        var breaker = new java.awt.font.LineBreakMeasurer(text.getIterator(), metrics);
+        while (breaker.getPosition() < paragraph.length())
+          widths.add(breaker.nextLayout(Math.max(1, width)).getAdvance());
+      }
+      return new Lines(paint, widths);
+    }
+  }
+
   private static final Object COMPOSING = new Object();
   private final StringBuilder text = new StringBuilder();
   private final IdentityHashMap<Object, Span> spans = new IdentityHashMap<>();
@@ -52,6 +70,14 @@ final class GuestText implements CharSequence {
       case "getComposingSpanStart(Landroid/text/Spannable;)I", "getComposingSpanEnd(Landroid/text/Spannable;)I" -> {
         Span span = value.spans.get(COMPOSING);
         return span == null ? -1 : method.startsWith("getComposingSpanStart") ? span.start : span.end;
+      }
+      case "setComposingSpans(Landroid/text/Spannable;)V", "setComposingSpans(Landroid/text/Spannable;II)V" -> {
+        int from = a.length == 1 ? 0 : (int) a[1];
+        int to = a.length == 1 ? value.length() : (int) a[2];
+        java.util.Objects.checkFromToIndex(from, to, value.length());
+        value.spans.replaceAll((key, span) -> span.start >= to || span.end <= from ? span :
+            new Span(span.start, span.end, (span.flags & ~0x33) | 0x121));
+        value.spans.put(COMPOSING, new Span(from, to, 0x121));
       }
       case "removeComposingSpans(Landroid/text/Spannable;)V" -> value.spans.entrySet().removeIf(e -> (e.getValue().flags & 256) != 0);
       case "setSelection(Landroid/text/Spannable;I)V", "setSelection(Landroid/text/Spannable;II)V" -> {

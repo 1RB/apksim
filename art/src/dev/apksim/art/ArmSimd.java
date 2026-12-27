@@ -271,6 +271,10 @@ final class ArmSimd {
     if ((i & 0x9f800400) == 0x0f000400) { shiftImmediate(c, i); return; }
     int d = i & 31, n = i >>> 5 & 31, m = i >>> 16 & 31;
     boolean full = (i & 0x40000000) != 0, scalar = (i & 0x10000000) != 0;
+    if ((i & 0xfffffc00) == 0x5ef1b800) { // ADDP Dd, Vn.2D
+      set(c, d, c.v[n] + c.hi[n]);
+      return;
+    }
     int size = i >>> 22 & 3;
     int bits = 8 << size;
     int op = i & 0xaf20fc00;

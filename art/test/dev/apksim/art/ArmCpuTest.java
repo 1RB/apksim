@@ -134,6 +134,13 @@ public final class ArmCpuTest {
     eq(cpu.v[0], cpu.hi[2]);
     eq(1, cpu.hi[3]);
 
+    cpu.v[0] = Long.MAX_VALUE;
+    cpu.hi[0] = 5;
+    cpu.hi[1] = -1;
+    cpu.run(code(0x5ef1b801), UNEXPECTED); // ADDP D1, V0.2D
+    eq(Long.MIN_VALUE + 4, cpu.v[1]);
+    eq(0, cpu.hi[1]);
+
     // Unsigned integer conversion, widen the high half, then narrow into both halves.
     cpu.v[0] = -1;
     cpu.hi[0] = 0x8000000000000002L;

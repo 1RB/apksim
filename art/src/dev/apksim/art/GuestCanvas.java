@@ -295,7 +295,7 @@ final class GuestCanvas implements AutoCloseable {
             ink.aa = a.length > 0 && ((int) a[0] & 1) != 0;
             self.data = ink;
           }
-          case "<init>(Landroid/graphics/Paint;)V", "set(Landroid/graphics/Paint;)V" -> self.data = new Ink((Ink) data(a[0]));
+          case "<init>(Landroid/graphics/Paint;)V", "set(Landroid/text/TextPaint;)V", "set(Landroid/graphics/Paint;)V" -> self.data = new Ink((Ink) data(a[0]));
           case "setTextSize(F)V" -> ink.textSize = f(a[0]);
           case "getTextSize()F" -> { return Float.floatToIntBits(ink.textSize); }
           case "measureText(Ljava/lang/String;)F", "measureText(Ljava/lang/String;II)F",

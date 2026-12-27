@@ -31,10 +31,13 @@ final class View {
   View parent;
   static final class TextState {
     Object transform, keyListener, typeface, editableFactory, editorListener;
+    String clock12, clock24, zone;
     List<Object> watchers;
     Vm vm;
     Object[] compound;
-    int inputType, paintFlags = 1;
+    Object filters;
+    int compoundPadding, alignment;
+    int inputType, paintFlags = 1, linkColor = 0xff1565c0;
   }
   private TextState textState;
   TextState textState() {
@@ -46,7 +49,7 @@ final class View {
   }
   Vm customOrder;
   boolean nestedScrolling, scrollContainer;
-  int autofill;
+  int autofill, scrollIndicators;
   boolean autoHandwriting = true;
   Object longClick;
   boolean longClickable;
@@ -121,6 +124,7 @@ final class View {
     if (onInput != null) onInput.accept(value);
   }
 
+  boolean layoutRequested = true;
   int measuredWidth, measuredHeight;
   Measurements callbacks;
 
@@ -175,7 +179,7 @@ final class View {
   }
 
   // Approximate advances for control-only sessions. Do not initialize desktop fonts until rendering.
-  private int textWidth(String s) {
+  int textWidth(String s) {
     float units = 0;
     for (int i = 0; i < s.length(); i++) {
       char ch = s.charAt(i);
@@ -184,6 +188,38 @@ final class View {
       else units += Character.isUpperCase(ch) ? .76f : .63f;
     }
     return Math.round((bold ? 1.1f : 1f) * units * textSize) + 4;
+  }
+
+  // Use the same line breaks during measurement and painting, including before fonts are loaded.
+  private List<String> wrapText(String s, int room) {
+    List<String> lines = new ArrayList<>();
+    if (room <= 0) return lines;
+    int start = 0, split = -1, width = 0;
+    for (int i = 0; i < s.length() && lines.size() < Math.min(2048, maxLines);) {
+      int cp = s.codePointAt(i), next = i + Character.charCount(cp);
+      if (cp == '\n') {
+        lines.add(s.substring(start, i));
+        start = i = next;
+        split = -1;
+        width = 0;
+        continue;
+      }
+      int advance = textWidth(s.substring(i, next)) - 4;
+      if (i != start && width + advance > room) {
+        int end = split > start ? split : i;
+        lines.add(s.substring(start, end));
+        while (end < s.length() && s.charAt(end) == ' ') end++;
+        start = i = end;
+        split = -1;
+        width = 0;
+        continue;
+      }
+      if (cp == ' ') split = i;
+      width += advance;
+      i = next;
+    }
+    if (start < s.length() && lines.size() < Math.min(2048, maxLines)) lines.add(s.substring(start));
+    return lines;
   }
 
   void measure(int availableWidth) {
@@ -221,6 +257,14 @@ final class View {
     } else if (role.equals("TextView") || edit || button) {
       w = Math.max(button ? 128 : 0, Math.max(text.length(), hint.length()) * textSize * 3 / 5 + 32);
       h = Math.max(button || edit ? 96 : 56, textSize + 16);
+      if (!edit && !button && maxLines > 1 && !ellipsizeEnd && limit > 24) {
+        String value = text.isEmpty() ? hint : label();
+        if (textWidth(value) > limit - 24 || value.indexOf('\n') >= 0) {
+          w = limit;
+          int lines = wrapText(value, limit - 24).size();
+          h = Math.max(h, Math.round(textSize * 1.35f) * lines + 16);
+        }
+      }
     }
     // A weighted row measures nonweighted siblings first so text wraps in the remaining space.
     float weights = 0;
@@ -266,6 +310,7 @@ final class View {
   }
 
   void place(int x, int y, int w, int h) {
+    layoutRequested = false;
     int oldWidth = width, oldHeight = height;
     int oldLeft = localLeft, oldTop = localTop;
     localLeft = parent == null ? x : x - parent.left + parent.scrollX;
@@ -340,17 +385,32 @@ final class View {
         if (c.rule("centerInParent") != 0 || c.rule("centerVertical") != 0) dy = (h - ch) / 2;
         else if (c.rule("alignParentBottom") != 0 || bottom > 0) dy = h - bottom - ch - c.rule("bottomMargin");
         else dy += top;
+        int start = c.dx, end = w - c.rule("rightMargin");
+        boolean fromStart = false, fromEnd = false;
         for (View sibling : children) {
           if (sibling == c || sibling.visibility == 8 || sibling.id <= 0) continue;
           int id = sibling.id;
-          int sx = sibling.rule("alignParentRight") != 0 ? w - sibling.measuredWidth - sibling.rule("rightMargin") : sibling.dx;
+          int sx = sibling.rule("alignParentRight") != 0 || sibling.rule("alignParentEnd") != 0
+              ? w - sibling.measuredWidth - sibling.rule("rightMargin") : sibling.dx;
           int sy = sibling.rule("alignParentBottom") != 0 ? h - sibling.measuredHeight - sibling.rule("bottomMargin") : sibling.dy;
-          if (id == c.rule("alignLeft")) dx = sx;
-          if (id == c.rule("alignRight")) dx = sx + sibling.measuredWidth - cw;
-          if (id == c.rule("leftOf")) dx = sx - cw - c.rule("rightMargin");
-          if (id == c.rule("rightOf")) dx = sx + sibling.measuredWidth + c.rule("leftMargin");
+          if (id == c.rule("alignLeft") || id == c.rule("rightOf")) {
+            start += sx;
+            if (id == c.rule("rightOf")) start += sibling.measuredWidth + sibling.rule("rightMargin");
+            fromStart = true;
+          }
+          if (id == c.rule("alignRight") || id == c.rule("leftOf")) {
+            end = sx - c.rule("rightMargin");
+            end += id == c.rule("alignRight") ? sibling.measuredWidth : -sibling.rule("leftMargin");
+            fromEnd = true;
+          }
           if (id == c.rule("alignTop")) dy = sy;
           if (id == c.rule("alignBottom")) dy = sy + sibling.measuredHeight - ch;
+        }
+        if (fromStart || fromEnd) {
+          int available = Math.max(0, end - start);
+          if (fromStart && fromEnd || c.sizeW == -1) cw = available;
+          else if (c.sizeW == -2) cw = Math.min(cw, available);
+          dx = fromStart ? start : end - cw;
         }
       }
       if (vertical || !linear && c.compose) dx += switch (alignment & 7) {
@@ -570,7 +630,17 @@ final class View {
         int y = (gravity & 112) == 16 || edit || compose ? y() + (padTop - padBottom + fm.getAscent() - fm.getDescent()) / 2
                                             : top + padTop + fm.getAscent() + 6;
         int lineWidth = width - padLeft - padRight;
-        if (compose && !edit && fm.stringWidth(s) > lineWidth && s.indexOf(' ') > 0) {
+        if (!compose && !edit && !button && maxLines > 1 && !ellipsizeEnd && room > 0
+            && (textWidth(s) > room || s.indexOf('\n') >= 0)) {
+          int lineHeight = Math.round(textSize * 1.35f);
+          y = top + padTop + Math.min(fm.getAscent(), textSize) + 6;
+          for (String line : wrapText(s, room)) {
+            if (y > top + height) break;
+            int lineX = (gravity & 7) == 1 ? x() - fm.stringWidth(line) / 2 : left + padLeft + 12;
+            g.drawString(line, lineX, y);
+            y += lineHeight;
+          }
+        } else if (compose && !edit && fm.stringWidth(s) > lineWidth && s.indexOf(' ') > 0) {
           int start = 0;
           // Linux fallback fonts may have a line box substantially taller than
           // the em. Keep drawing in step with the line height used in measure().

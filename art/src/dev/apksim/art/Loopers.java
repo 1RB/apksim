@@ -179,6 +179,12 @@ final class Loopers {
     if (owner.equals(MESSAGE)) {
       return switch (method) {
         case "obtain()" + MESSAGE -> message(null, args);
+        case "obtain(" + MESSAGE + ")" + MESSAGE -> {
+          Obj src = (Obj) Objects.requireNonNull(args[0]);
+          Obj copy = message(((Message) src.data).target, new Object[0]);
+          copy.fields.putAll(src.fields);
+          yield copy;
+        }
         case "getTarget()" + HANDLER -> ((Message) self.data).target;
         case "recycle()V" -> { recycle(self, false); yield null; }
         case "sendToTarget()V" -> { send(Objects.requireNonNull(((Message) self.data).target), self, 0); yield null; }

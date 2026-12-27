@@ -48,7 +48,7 @@ final class ArmJni {
     private final List<Long> entries = new ArrayList<>();
     private final List<Integer> marks = new ArrayList<>();
     private final Map<Long, Integer> buffers = new HashMap<>();
-    private record Direct(long address, int frame, byte[] bytes) {}
+    private record Direct(long address, int frame, byte[] bytes, boolean owned) {}
     private IdentityHashMap<ByteBuffer, Direct> direct;
     Vm.Thrown pending;
     int callFrame;
@@ -66,8 +66,16 @@ final class ArmJni {
         Direct mapping = entry.getValue();
         if (mapping.frame < mark) return false;
         ByteBuffer buffer = entry.getKey();
-        if (!buffer.isReadOnly()) buffer.duplicate().clear().put(mapping.bytes);
-        mem.free(mapping.address);
+        if (mapping.owned) {
+          if (!buffer.isReadOnly()) buffer.duplicate().clear().put(mapping.bytes);
+          mem.free(mapping.address);
+        } else {
+          ByteBuffer current = buffer.duplicate().clear();
+          if (!current.equals(ByteBuffer.wrap(mapping.bytes))) {
+            current.get(mapping.bytes);
+            mem.put(mapping.address, mapping.bytes);
+          }
+        }
         return true;
       });
       buffers.entrySet().removeIf(entry -> {
@@ -87,8 +95,17 @@ final class ArmJni {
       byte[] bytes = new byte[size];
       buffer.duplicate().clear().get(bytes);
       long address = size == 0 ? mem.allocate(1) : mem.allocateShared(bytes);
-      direct.put(buffer, new Direct(address, callFrame, bytes));
+      direct.put(buffer, new Direct(address, callFrame, bytes, true));
       return address;
+    }
+
+    long newDirect(long address, long capacity) {
+      if (address == 0 || capacity < 0 || capacity > ArmMemory.LIMIT) return 0;
+      byte[] bytes = capacity == 0 ? new byte[0] : mem.get(address, (int) capacity);
+      ByteBuffer buffer = ByteBuffer.allocateDirect(bytes.length).put(bytes).flip();
+      if (direct == null) direct = new IdentityHashMap<>();
+      direct.put(buffer, new Direct(address, callFrame, bytes, false));
+      return local(buffer);
     }
 
     long copy(int bytes, long isCopy) {
@@ -421,6 +438,7 @@ final class ArmJni {
         return 0;
       }
       case 228: return refs.pending == null ? 0 : 1;
+      case 229: return refs.newDirect(x[1], x[2]);
       case 230: case 231: {
         Object value = Interpreter.identity(refs.ref(x[1]));
         if (!(value instanceof ByteBuffer buffer) || !buffer.isDirect()) return slot == 230 ? 0 : -1;

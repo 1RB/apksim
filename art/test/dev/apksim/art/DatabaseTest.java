@@ -15,6 +15,19 @@ public final class DatabaseTest {
       Vm.Obj helper = vm.allocate("Ldev/apksim/composeapp/Db;");
       vm.call(helper, "<init>", "(Landroid/content/Context;)V", vm.allocate("Landroid/content/Context;"));
       Object db = vm.call(helper, "getWritableDatabase", "()Landroid/database/sqlite/SQLiteDatabase;");
+      Object query = vm.call(db, "query",
+          "(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;",
+          "trips", new String[]{"title"}, "id = ?", new String[]{"1"}, null, null, "id DESC");
+      expect(vm.call(query, "moveToFirst", "()Z"), 1);
+      expect(vm.call(query, "getString", "(I)Ljava/lang/String;", 0), "Italian vacation");
+      vm.call(query, "close", "()V");
+      Object stmt = vm.call(db, "compileStatement", "(Ljava/lang/String;)Landroid/database/sqlite/SQLiteStatement;",
+          "SELECT count(*) FROM trips WHERE id = ?");
+      vm.call(stmt, "bindLong", "(IJ)V", 1, 1L);
+      expect(vm.call(stmt, "simpleQueryForLong", "()J"), 1L);
+      vm.call(stmt, "clearBindings", "()V");
+      expect(vm.call(stmt, "simpleQueryForLong", "()J"), 0L);
+      vm.call(stmt, "close", "()V");
       vm.call(db, "beginTransaction", "()V");
       vm.call(helper, "rename", "(JLjava/lang/String;)V", 1L, "uncommitted");
       CountDownLatch entered = new CountDownLatch(1);
@@ -57,7 +70,10 @@ public final class DatabaseTest {
       db.run("ROLLBACK");
       expect(db.run("SELECT name FROM people").rows().get(0)[0], name);
       expect(db.run("SELECT NULL, ?, ?", "", new byte[0]).rows().get(0), new Object[]{null, "", new byte[0]});
-      for (String sql : List.of("ATTACH ':memory:' AS second", "PRAGMA writable_schema = ON", "select load_extension('')")) {
+      expect(db.run("PRAGMA query_only").rows().get(0)[0], 0L);
+      db.run("PRAGMA temp_store = MEMORY");
+      db.run("PRAGMA recursive_triggers = 1");
+      for (String sql : List.of("PRAGMA temp_store = FILE", "PRAGMA query_only = 1", "ATTACH ':memory:' AS second", "PRAGMA writable_schema = ON", "select load_extension('')")) {
         try { db.run(sql); throw new AssertionError("accepted " + sql); }
         catch (Database.Error expected) {}
       }
