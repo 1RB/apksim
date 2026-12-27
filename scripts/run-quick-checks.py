@@ -73,6 +73,7 @@ CHECKS = [
     ("Data slot namespaces", [sys.executable, "scripts/check-data-slots.py"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("Handoff retry in the tab", ["node", "scripts/handoff-retry-check.cjs"]),
+    ("Session report isolation and Beam recording route", ["node", "scripts/report-isolation-check.cjs"]),
     ("Handoff restore check", ["scripts/check-handoff-restore.sh"]),
     ("Beam restart recordings check", ["scripts/check-beam-restart-recordings.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
