@@ -36,6 +36,8 @@ CHECKS = [
     ("apksim avd", ["scripts/check-avd.sh"]),
     ("Subsystem audit", [sys.executable, "scripts/subsystem-audit-check.py"]),
     ("Known gaps", [sys.executable, "scripts/known-gaps-check.py", "--static"]),
+    ("Shadow comparison", [sys.executable, "scripts/art-shadow-check.py"]),
+    ("Shadow journey steps", [sys.executable, "scripts/shadow-steps-check.py"]),
     ("journey.py check", [sys.executable, "scripts/journey-start-check.py"]),
     ("Corpus selftest", ["bash", "-c", f"{sys.executable} scripts/corpus.py --selftest && {sys.executable} scripts/corpus-run.py --selftest"]),
     ("page proxy check", ["scripts/check-page-proxy.sh"]),

@@ -4,6 +4,11 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Layout notes
+- `scripts/art-shadow.py` compares fresh launches with a separate optional ART build (docs/replay.md).
+  `shadow_steps.py` uses journey.py for nodes and tap targets. `shadow_window.py` provides a manual Tk
+  window on request. `art-shadow-check.py` uses two stand-in control servers for comparisons, crash and
+  timeout isolation, and a mock GitHub client for consent. `shadow-steps-check.py` checks the shared input
+  subset and rejects arbitrary commands. Neither quick check needs the optional runtime or a display.
 - `scripts/check-linux-vpn.sh` checks routing batches, validation, JDK and Conscrypt socket descriptors and, with
   TUN and NET_ADMIN, test reset. `scripts/vpn-live-check.sh` runs the VPN fixture in the Linux `device` lane,
   checking the relay's socket mark, DNS, routing, restart, warm launcher disconnect and reconnection (network.md).

@@ -458,3 +458,60 @@ image (both cold, the Mac shared with other sessions' builds), of which the five
 - After the journal the network stays in replay mode (a request with no recorded answer gets a 599), rather than
   answering from the HAR where it can and going out otherwise.
 - Frames are compared as wholes; there are no masks for regions known to differ.
+
+## Compare a journey with the optional ART engine
+
+Use `scripts/art-shadow.py` on Linux or macOS with a **trusted, offline test APK**. This experimental
+developer tool needs a working default runtime and a build that accepts `--engine art`. Pass
+`--art-launcher /path/to/other/checkout/apksim` when the ART build lives in a different checkout.
+The ordinary launcher and existing replay commands keep their current behaviour.
+
+```bash
+# Compare just the first screen.
+python3 scripts/art-shadow.py app.apk
+# Click or drag in a window that shows the default runtime. Finish starts the ART run.
+python3 scripts/art-shadow.py app.apk --interactive --out report.json
+# Exercise both engines concurrently using the same journey.
+python3 scripts/art-shadow.py app.apk --live --journey out/journey.json --visual
+```
+
+**Deferred mode** closes the primary before ART starts, so the two app processes never overlap.
+**Live mode** queues completed actions for a separate ART process. The primary continues if ART fails.
+Each engine starts fresh in its own temporary state folder with autofill and standby disabled.
+Both run headless. The manual window requires Python with Tk 8.6 and a display. It shows a screenshot
+after each step. Use Refresh for delayed changes, Back to navigate, and Finish to end the session.
+Use synthetic test text only. Taps in this window replay at the same coordinates, so layout differences matter.
+
+For a repeatable test, supply a journey that works from a clean launch. For example, save this JSON
+and pass its path to `--journey` with `testapks/keyboard-fixture/keyboard-fixture.apk`.
+
+```json
+{"steps":[{"do":"type","text":"two words","expect":["two words"]},
+          {"do":"tap","target":{"text":"Check keyboard"}}]}
+```
+
+The runner accepts single taps by point or node, swipes by endpoints and duration, Back, navigation keys,
+simple text and text or description expectations. It refuses arbitrary commands, password markers and
+unsupported steps before launching a journey. A unique spelling can match a tap target across differences
+in button capitalisation. It does not restore checkpoints, resolve secrets or replay HTTP traffic.
+The runner requests `--no-network` and leaves ART native code disabled. **Linux needs external network
+isolation** such as a container with networking disabled. The default launcher cannot enforce this flag on Linux.
+ART has no Android sandbox.
+
+**Reading the report.** Step 0 is launch. Each subsequent step compares the activity and sorted visible
+labels, including duplicate labels. Whitespace is normalised. A title or capitalisation difference can flag
+every screen even when both engines completed all actions. `firstTransitionDifference` identifies when the
+sets of labels added or removed, or whether the activity changed, first differed. `--visual` needs Pillow and
+flags a mean absolute RGB difference above 5% on 32 by 64 samples. This is advisory. Exit 0 means the compared
+activities and labels matched, 1 means a difference or ART failure, and 2 means a primary or setup failure.
+
+Memory figures are the last and highest sampled process footprint in MiB across the observed screens.
+These cold launches include fresh caches. Step time includes finding nodes, waiting for input and checking
+expectations. The default runtime also waits for UI idle. Use the benchmark suite for performance claims.
+
+**Sharing.** The JSON on stdout and optional new `--out` file contain counts, timings, status codes and
+fixed diagnostic categories. They exclude APKs, paths, package names, UI text, input values, tokens,
+screenshots and raw logs. The runner holds actions and observations in memory. It removes its temporary
+logs, images and state on normal cleanup. Add `--send` to preview a **public GitHub issue** on
+`aglose/apksim`. Only typing `publish` in a terminal invokes the authenticated GitHub CLI. Closing the
+prompt or running without a terminal leaves the report local.
