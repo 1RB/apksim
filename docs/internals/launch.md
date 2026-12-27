@@ -106,6 +106,40 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   standbys for A/B checks. `-XX:SoftRefLRUPolicyMSPerMB=0` clears dead `SoftReference`s (such as `Class$ReflectionData`
   from Robolectric's boot) on full collections instead of retaining them across idle trims.
 
+### Standalone DEX interpreter (`--engine art`)
+
+[docs/art.md](../art.md) covers usage. This optional source build runs in one Java process. Bash dispatches
+after merging options and before standby, class path and sandbox setup. PowerShell dispatches before Docker.
+The JAR is built separately with the existing binary manifest reader and DEX reader. No interpreter classes
+are on the default engine's path. Rebuild with `scripts/build-art.sh` or `scripts/build-art.ps1` after edits.
+
+- `ArtManifest` selects an enabled activity or alias by name or MAIN/LAUNCHER filter, using literal priorities.
+  Resource-valued priorities have no resolver yet. `Apk` reads small DEX entries directly and streams larger
+  ones to temporary delete-on-close mappings. `Vm` resolves guest classes on demand, owns static initialization
+  state and dispatches methods across DEX files. `Interpreter` executes code units in register frames with
+  reference slots and raw numeric bits. `Arithmetic` and `Dynamic` implement arithmetic and a subset of method
+  handles and invoke-custom. A guest exception has its own `Vm.Thrown` path. An unsupported host call stops
+  execution even inside a guest catch-all.
+- `Core` restricts host calls to selected public library types. `GuestReflection` reads DEX metadata
+  and APK resources. The private JNI loader is opt-in (native.md). `--translate-arm64` requires
+  `--allow-native` and selects the APK's ARM64 slice even when host code is available. `GuestFiles` caps each virtual filesystem
+  at 1,024 entries and 8 MiB. `Resources` reads scalar entries and small assets. A JDK 22+ build adds
+  `art/ffm/Sqlite.java`. It binds system SQLite on demand, uses memory-only databases and denies ATTACH,
+  extensions and unapproved pragmas. Database transactions are owned by one thread per connection.
+- `GuestThreads` owns thread identity and shutdown. `Monitors` supplies reentrant monitors and conditions.
+  `Loopers` drains the main queue on the UI thread and each HandlerThread's queue on its own worker.
+  A worker posting to the main queue, reporting a failure or invalidating Compose wakes the same blocking
+  wait used by `Control` and `Display`. No worker polling is needed.
+- `Framework` handles activity lifecycle, input and the frame loop. `Compose` dispatches compiler ABI calls
+  to state slots, `ComposeLayout`, `ComposeMaterial` and `ComposeEffects`. Guest functions execute in DEX.
+  A state change rebuilds the UI tree while preserving remembered slots. `View` handles measurement,
+  hit testing, nodes and Java2D rendering for both UI paths. `GuestGraphics` handles software Canvas calls.
+  Headless mode draws the first frame and screenshots. Frame counts include layout updates without pixels.
+- `art/jvm.options` shares the app launcher's 24 MiB young generation, 40 MiB initial heap, serial GC and C1
+  compiler limits. The interpreter caps the heap at 512 MiB. Idle trim drops DEX caches before collection
+  after two seconds of quiet. Further trims need 30 seconds between collections and either 120 more frames or
+  32 MiB of heap growth. `Stats` follows the units of `Host`. See scripts-docs-ci.md for headless checks and measurements.
+
 ### Other engines (`--engine droidsim`)
 docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole launch to
 `scripts/droidsim-engine.py`, which starts the user's own Android CLI and translates options, control commands and output.

@@ -1,0 +1,278 @@
+package dev.apksim.art;
+
+import dev.apksim.dex.DexFile;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
+
+/** Small startup paths used by Flutter and AndroidX lifecycle in release APKs. */
+public final class StartupApiTest {
+  private static void expect(Object want, Object got) {
+    if (!Objects.equals(want, got)) throw new AssertionError("expected " + want + ", got " + got);
+  }
+
+  private static void packageManager() throws Exception {
+    Apk apk = Apk.read(Path.of("testapks/manifest-fixture/manifest-fixture.apk"));
+    String pkg = apk.manifest().packageName();
+    Vm vm = new Vm(apk.files(), pkg);
+    vm.framework.manifest = apk.manifest();
+    Object pm = vm.allocate("Landroid/content/pm/PackageManager;");
+    Object alias = vm.allocate("Landroid/content/ComponentName;");
+    String ctor = "(Ljava/lang/String;Ljava/lang/String;)V";
+    vm.call(alias, "<init>", ctor, pkg, pkg + ".Alias");
+    String activity = "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;";
+    String service = "(Landroid/content/ComponentName;I)Landroid/content/pm/ServiceInfo;";
+    String setEnabled = "(Landroid/content/ComponentName;II)V";
+    vm.call(pm, "setComponentEnabledSetting", setEnabled, alias, 2, 1);
+    expect(2, vm.call(pm, "getComponentEnabledSetting", "(Landroid/content/ComponentName;)I", alias));
+    try {
+      vm.call(pm, "getActivityInfo", activity, alias, 0);
+      throw new AssertionError("disabled component found");
+    } catch (Vm.Thrown e) {
+      expect("Landroid/content/pm/PackageManager$NameNotFoundException;", ((Vm.Obj) e.value).type);
+    }
+    Vm.Obj disabled = (Vm.Obj) vm.call(pm, "getActivityInfo", activity, alias, 0x200);
+    expect(false, ((AndroidContext.PackageItem) disabled.data).enabled());
+    vm.call(pm, "setComponentEnabledSetting", setEnabled, alias, 0, 1);
+    Vm.Obj info = (Vm.Obj) vm.call(pm, "getActivityInfo", activity, alias, 0);
+    expect(null, ((AndroidContext.PackageItem) info.data).metadata());
+    for (int i = 0; i < 2; i++) {
+      info = (Vm.Obj) vm.call(pm, "getActivityInfo", activity, alias, 128);
+      Object bundle = ((AndroidContext.PackageItem) info.data).metadata();
+      expect("yes", vm.call(bundle, "getString", "(Ljava/lang/String;)Ljava/lang/String;", pkg + ".alias"));
+      expect("fallback", vm.call(bundle, "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+          "missing", "fallback"));
+      vm.call(bundle, "putString", "(Ljava/lang/String;Ljava/lang/String;)V", pkg + ".alias", "changed");
+    }
+    info = (Vm.Obj) vm.call(pm, "getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;", pkg, 128);
+    expect(1, vm.call(((AndroidContext.PackageItem) info.data).metadata(), "getBoolean", "(Ljava/lang/String;)Z", pkg + ".flag"));
+    String configType = "Landroid/content/res/Configuration;";
+    Object config = vm.allocate(configType);
+    vm.call(config, "<init>", "()V");
+    Object context = vm.allocate("Landroid/content/Context;");
+    Object displays = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "display");
+    Object display = vm.call(displays, "getDisplay", "(I)Landroid/view/Display;", 0);
+    expect(Float.floatToIntBits(60f), vm.call(display, "getRefreshRate", "()F"));
+    expect(null, vm.call(displays, "getDisplay", "(I)Landroid/view/Display;", 1));
+    Object scoped = vm.call(context, "createConfigurationContext",
+        "(" + configType + ")Landroid/content/Context;", config);
+    Object wrapper = vm.allocate("Landroid/content/ContextWrapper;");
+    vm.call(wrapper, "<init>", "(Landroid/content/Context;)V", scoped);
+    expect(scoped, vm.call(wrapper, "getBaseContext", "()Landroid/content/Context;"));
+    Object resources = vm.call(wrapper, "getResources", "()Landroid/content/res/Resources;");
+    expect(vm.call(scoped, "getResources", "()Landroid/content/res/Resources;"), resources);
+    Object current = vm.call(resources, "getConfiguration", "()" + configType);
+    Object snapshot = vm.allocate(configType);
+    vm.call(snapshot, "<init>", "(" + configType + ")V", current);
+    expect(1, vm.call(snapshot, "equals", "(" + configType + ")Z", current));
+    expect(0, vm.call(snapshot, "equals", "(" + configType + ")Z", config));
+    Object component = vm.allocate("Landroid/content/ComponentName;");
+    vm.call(component, "<init>", ctor, pkg, pkg + ".MainService");
+    expect("Landroid/content/pm/ServiceInfo;", ((Vm.Obj) vm.call(pm, "getServiceInfo", service, component, 0)).type);
+    try {
+      vm.call(pm, "getServiceInfo", service, alias, 0);
+      throw new AssertionError("activity returned as service");
+    } catch (Vm.Thrown expected) {
+      expect("Landroid/content/pm/PackageManager$NameNotFoundException;", ((Vm.Obj) expected.value).type);
+    }
+  }
+
+  private static void startup(Vm vm) {
+    String log = "Landroid/util/Log;", trace = "(Ljava/lang/Throwable;)Ljava/lang/String;";
+    expect("", vm.callStatic(log, "getStackTraceString", trace, (Object) null));
+    expect("", vm.callStatic(log, "getStackTraceString", trace, new Exception(new java.net.UnknownHostException())));
+    Object cause = vm.allocate("Ljava/lang/IllegalArgumentException;");
+    vm.call(cause, "<init>", "(Ljava/lang/String;)V", "startup failure");
+    String detail = (String) vm.callStatic(log, "getStackTraceString", trace, cause);
+    expect(true, detail.contains("IllegalArgumentException: startup failure"));
+
+    Object context = vm.allocate("Landroid/content/Context;");
+    Object local = vm.call(context, "createPackageContext", "(Ljava/lang/String;I)Landroid/content/Context;", "fixture", 0);
+    expect("fixture", vm.call(local, "getPackageName", "()Ljava/lang/String;"));
+    Object manager = vm.call(local, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "activity");
+    Vm.Obj info = vm.construct("Landroid/app/ActivityManager$MemoryInfo;");
+    vm.call(manager, "getMemoryInfo", "(Landroid/app/ActivityManager$MemoryInfo;)V", info);
+    expect(7600L << 20, info.fields.get("totalMem"));
+    expect(true, (long) info.fields.get("availMem") > (long) info.fields.get("freeMem"));
+    Object intent = vm.construct(Extras.INTENT);
+    String read = "(Ljava/lang/String;)Ljava/io/Serializable;";
+    expect(null, vm.call(intent, "getSerializableExtra", read, "args"));
+    vm.call(intent, "putExtra", "(Ljava/lang/String;Ljava/io/Serializable;)Landroid/content/Intent;", "args", "mode");
+    expect("mode", vm.call(intent, "getSerializableExtra", read, "args"));
+
+    Object sparse = vm.construct("Landroid/util/LongSparseArray;");
+    vm.call(sparse, "append", "(JLjava/lang/Object;)V", 1L << 40, "later");
+    vm.call(sparse, "put", "(JLjava/lang/Object;)V", -1L, "first");
+    expect(-1L, vm.call(sparse, "keyAt", "(I)J", 0));
+    expect("later", vm.call(sparse, "get", "(J)Ljava/lang/Object;", 1L << 40));
+    vm.call(sparse, "delete", "(J)V", -1L);
+    expect(1, vm.call(sparse, "size", "()I"));
+    Object json = vm.construct(AndroidJson.OBJECT);
+    vm.call(json, "put", "(Ljava/lang/String;Z)" + AndroidJson.OBJECT, "enabled", 1);
+    Object tags = vm.construct(AndroidJson.ARRAY);
+    vm.call(tags, "put", "(Ljava/lang/Object;)" + AndroidJson.ARRAY, "a\nb");
+    vm.call(json, "put", "(Ljava/lang/String;Ljava/lang/Object;)" + AndroidJson.OBJECT, "tags", tags);
+    expect("{\"enabled\":true,\"tags\":[\"a\\nb\"]}", vm.call(json, "toString", "()Ljava/lang/String;"));
+    Object wm = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "window");
+    Object metrics = vm.call(wm, "getCurrentWindowMetrics", "()Landroid/view/WindowMetrics;");
+    Object bounds = vm.call(metrics, "getBounds", "()Landroid/graphics/Rect;");
+    expect(vm.framework.width, vm.call(bounds, "width", "()I"));
+  }
+
+  private static void themes() {
+    // The checked-in credentials APK includes AppCompat's drop-down styles and dimensions.
+    Vm vm = new Vm(List.of(), "fixture");
+    vm.resources.configure(Path.of("testapks/credentials-fixture/credentials-fixture-plain.apk"), "en-US");
+    Vm.Obj context = vm.allocate("Landroid/content/Context;");
+    Object theme = vm.call(context, "getTheme", "()" + Themes.THEME);
+    vm.call(theme, "applyStyle", "(IZ)V", 0x7f0d00b4, 1);
+    Vm.Obj value = vm.construct(Themes.VALUE);
+    String resolve = "(I" + Themes.VALUE + "Z)Z";
+    expect(1, vm.call(theme, "resolveAttribute", resolve, 0x010103b3, value, 1));
+    expect(0x7f06002a, value.fields.get("resourceId"));
+    expect(5, value.fields.get("type"));
+    expect(1, vm.call(theme, "resolveAttribute", resolve, 0x010103b3, value, 0));
+    expect(1, value.fields.get("type"));
+    expect(0x7f06002a, value.fields.get("data"));
+    expect(0, vm.call(theme, "resolveAttribute", resolve, 0x010103bb, value, 1));
+    Object array = vm.call(context, "obtainStyledAttributes", "([I)" + Themes.ARRAY,
+        new int[]{0x010103b3, 0x010103b4, 0x010103bb});
+    vm.call(theme, "applyStyle", "(IZ)V", 0x7f0d00b5, 1);
+    expect(1, vm.call(theme, "resolveAttribute", resolve, 0x010103bb, value, 1));
+    expect(2, vm.call(array, "getIndexCount", "()I"));
+    expect(16, vm.call(array, "getDimensionPixelSize", "(II)I", 0, -1));
+    expect(8, vm.call(array, "getDimensionPixelSize", "(II)I", 1, -1));
+    expect(0, vm.call(array, "hasValue", "(I)Z", 2));
+    vm.call(array, "recycle", "()V");
+    try {
+      vm.call(array, "length", "()I");
+      throw new AssertionError("read a recycled TypedArray");
+    } catch (Vm.Thrown e) {
+      if (!(e.value instanceof RuntimeException)) throw e;
+    }
+  }
+
+  private static void alarms() throws Exception {
+    Apk apk = Apk.read(Path.of("testapks/manifest-fixture/manifest-fixture.apk"));
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    vm.framework.manifest = apk.manifest();
+    vm.framework.clock = () -> 500;
+    Vm.Obj context = vm.allocate("Landroid/content/Context;");
+    Object manager = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "alarm");
+    expect(0, vm.call(manager, "canScheduleExactAlarms", "()Z"));
+    apk.manifest().startTag("uses-permission", java.util.Map.of("android:name", "android.permission.USE_EXACT_ALARM"));
+    expect(1, vm.call(manager, "canScheduleExactAlarms", "()Z"));
+    String make = "(Landroid/content/Context;ILandroid/content/Intent;I)" + GuestAlarms.PENDING;
+    String schedule = "(IJ" + GuestAlarms.PENDING + ")V";
+    Object intent = vm.allocate(Extras.INTENT);
+    vm.call(intent, "<init>", "(Landroid/content/Context;Ljava/lang/Class;)V", context,
+        vm.classObject(apk.manifest().activity(null)));
+    int flags = 0x44000000; // immutable, one-shot
+    Object pending = vm.callStatic(GuestAlarms.PENDING, "getActivity", make, context, 2, intent, flags);
+    expect(pending, vm.callStatic(GuestAlarms.PENDING, "getActivity", make, context, 2, intent, flags));
+    Object info = vm.allocate(GuestAlarms.INFO);
+    vm.call(info, "<init>", "(J" + GuestAlarms.PENDING + ")V", System.currentTimeMillis() + 30000, pending);
+    vm.call(manager, "setAlarmClock", "(" + GuestAlarms.INFO + GuestAlarms.PENDING + ")V", info, pending);
+    expect(info, vm.call(manager, "getNextAlarmClock", "()" + GuestAlarms.INFO));
+    vm.call(manager, "cancel", "(" + GuestAlarms.PENDING + ")V", pending);
+    expect(null, vm.call(manager, "getNextAlarmClock", "()" + GuestAlarms.INFO));
+    vm.call(manager, "setExactAndAllowWhileIdle", schedule, 2, 510L, pending);
+    vm.call(manager, "setExactAndAllowWhileIdle", schedule, 2, 520L, pending);
+    expect(false, vm.framework.loopers.dispatch(519));
+    expect(true, vm.framework.loopers.dispatch(520));
+    expect(false, vm.framework.loopers.dispatch(521));
+    expect(null, vm.callStatic(GuestAlarms.PENDING, "getActivity", make, context, 2, intent, flags | 0x20000000));
+    try {
+      vm.call(pending, "send", "()V");
+      throw new AssertionError("one-shot PendingIntent delivered twice");
+    } catch (Vm.Thrown e) {
+      expect("Landroid/app/PendingIntent$CanceledException;", ((Vm.Obj) e.value).type);
+    }
+  }
+
+  private static void measurements() {
+    Vm vm = new Vm(List.of(), "fixture");
+    var context = vm.allocate("Landroid/content/Context;");
+    var parent = vm.allocate("Landroid/widget/RelativeLayout;");
+    vm.call(parent, "<init>", "(Landroid/content/Context;)V", context);
+    Vm.Obj[] children = new Vm.Obj[2];
+    for (int i = 0; i < 2; i++) {
+      children[i] = vm.allocate("Landroid/view/View;");
+      vm.call(children[i], "<init>", "(Landroid/content/Context;)V", context);
+      vm.call(children[i], "setId", "(I)V", i + 1);
+      Vm.Obj params = vm.allocate("Landroid/widget/RelativeLayout$LayoutParams;");
+      vm.call(params, "<init>", "(II)V", -1, i == 0 ? -1 : 96);
+      params.fields = new java.util.HashMap<>();
+      params.fields.put(i == 0 ? "above" : "alignParentBottom", i == 0 ? 2 : 1);
+      vm.call(parent, "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", children[i], params);
+    }
+    int width = (int) vm.callStatic(Measurements.SPEC, "makeMeasureSpec", "(II)I", 822, Measurements.EXACT);
+    vm.call(parent, "measure", "(II)V", width, Measurements.EXACT | 1782);
+    expect(822, vm.call(parent, "getMeasuredWidth", "()I"));
+    vm.call(parent, "layout", "(IIII)V", 0, 0, 822, 1782);
+    expect(1686, vm.call(children[0], "getBottom", "()I"));
+    expect(1686, vm.call(children[1], "getTop", "()I"));
+    expect(1782, vm.call(children[1], "getBottom", "()I"));
+    Vm.Obj linear = vm.construct("Landroid/view/animation/LinearInterpolator;");
+    Vm.Obj scroller = vm.allocate(Scrolling.SCROLLER);
+    vm.call(scroller, "<init>", "(Landroid/content/Context;Landroid/view/animation/Interpolator;)V", context, linear);
+    vm.framework.clock = () -> 1000L;
+    vm.call(scroller, "startScroll", "(IIIII)V", 12, 0, 60, 0, 200);
+    vm.framework.clock = () -> 1100L;
+    expect(1, vm.call(scroller, "computeScrollOffset", "()Z"));
+    expect(42, vm.call(scroller, "getCurrX", "()I"));
+    vm.framework.clock = () -> 1200L;
+    expect(1, vm.call(scroller, "computeScrollOffset", "()Z"));
+    expect(72, vm.call(scroller, "getCurrX", "()I"));
+    expect(1, vm.call(scroller, "isFinished", "()Z"));
+  }
+
+  public static void main(String[] args) throws Exception {
+    measurements();
+    alarms();
+    themes();
+    packageManager();
+    var dex = new DexFile(ByteBuffer.wrap(Files.readAllBytes(Path.of("testapks/translator-fixture/advice.dex"))));
+    Vm vm = new Vm(List.of(dex), "fixture");
+    startup(vm);
+    Object type = vm.classObject("Lfixture/Reuse;");
+    Object pkg = vm.call(type, "getPackage", "()Ljava/lang/Package;");
+    expect("fixture", vm.call(pkg, "getName", "()Ljava/lang/String;"));
+    expect(pkg, vm.call(vm.classObject("Lfixture/Reuse$Dispatcher;"), "getPackage", "()Ljava/lang/Package;"));
+    expect(null, vm.call(vm.classObject("[I"), "getPackage", "()Ljava/lang/Package;"));
+    expect("fixture", vm.call(vm.classObject("[Lfixture/Reuse;"), "getPackageName", "()Ljava/lang/String;"));
+
+    Object marker = vm.classObject("Lnet/bytebuddy/asm/Advice$OnMethodEnter;");
+    Object[] methods = (Object[]) vm.call(type, "getDeclaredMethods", "()[Ljava/lang/reflect/Method;");
+    int matches = 0;
+    for (Object method : methods) {
+      Object name = vm.call(method, "getName", "()Ljava/lang/String;");
+      boolean marked = name.equals("enter") || name.equals("enterPlain");
+      expect(marked ? 1 : 0, vm.call(method, "isAnnotationPresent", "(Ljava/lang/Class;)Z", marker));
+      Object annotation = vm.call(method, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", marker);
+      if (marked) {
+        expect(marker, vm.call(annotation, "annotationType", "()Ljava/lang/Class;"));
+        matches++;
+      } else expect(null, annotation);
+    }
+    expect(2, matches);
+
+    Object component = vm.allocate("Landroid/content/ComponentName;");
+    vm.call(component, "<init>", "(Landroid/content/Context;Ljava/lang/Class;)V",
+        vm.allocate("Landroid/content/Context;"), type);
+    expect("fixture", vm.call(component, "getPackageName", "()Ljava/lang/String;"));
+    expect("fixture.Reuse", vm.call(component, "getClassName", "()Ljava/lang/String;"));
+    expect("fixture/.Reuse", vm.call(component, "flattenToShortString", "()Ljava/lang/String;"));
+
+    Set<Integer> ids = ConcurrentHashMap.newKeySet();
+    IntStream.range(0, 256).parallel().forEach(i ->
+        ids.add((int) vm.callStatic("Landroid/view/View;", "generateViewId", "()I")));
+    for (int id = 1; id <= 256; id++) expect(true, ids.contains(id));
+    System.out.println("ART startup API checks passed");
+  }
+}

@@ -206,6 +206,22 @@ Invoke-Case 'wrapper inside the current folder is mounted read-only' @('app.apk'
 Invoke-Case 'no wrapper mount when it is outside the current folder' @('app.apk') @('img:test', '/work/app.apk') `
   { param($g) -not (@(Get-Volumes $g) | Where-Object { $_ -like '*apksim.ps1*' }) }
 
+# 8. Keep Docker-only arguments literal. Only an explicit launch can leave Docker.
+Invoke-Case 'extra named --engine does not start a local process' `
+  @('instrument', 'app.apk', 'test.apk', '-e', '--engine', 'art') `
+  @('-e', '--engine', 'art') { param($g) Test-Entrypoint $g }
+Invoke-Refused 'control cannot launch translated native code' `
+  @('control', '--engine', 'art', '--allow-native', 'app.apk') '*plain launch*'
+Invoke-Refused 'control subcommand with local engine' @('control', '--engine', 'art', 'app.apk') '*plain launch*'
+Remove-Log
+Push-Location $Cwd
+$r = Invoke-Script @('--headless', '--engine', 'art', 'app.apk') $Copy
+Pop-Location
+if ($r.Code -ne 2 -or $r.Output -notlike '*build-art.ps1*' -or (Test-Path $Log)) {
+  Write-Host "FAIL unbuilt engine: exit $($r.Code), docker called: $(Test-Path $Log)`n  $($r.Output.Trim())"
+  $fails++
+} else { Write-Host 'ok   unbuilt local engine never falls back to Docker' }
+
 Remove-Item -Recurse -Force $Work
 if ($fails) { Write-Host "$fails failed"; exit 1 }
 Write-Host 'all passed'

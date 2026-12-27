@@ -22,6 +22,39 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Settings lists and switches, declines and confirms accessibility, checks the app after Back and the size and focus
   of the PiP guide through recreation and process death, and cancels and accepts a runtime permission dialog.
   A second session in the same slot (`--restored`) checks both grants at launch.
+- `scripts/build-art.sh` compiles the optional DEX engine from `art/src`, `Axml` and `DexFile`, separately
+  from the runtime build. `scripts/art-check.py` checks that jar, runs the instruction, framework, asset and
+  guest file, worker, graphics and optional SQLite and Compose tests, then uses real APKs for control, authentication, screenshots, locale and failure cases.
+  The quick checks run both scripts. `--compare N` adds N pairs of alternating cold headless launches per APK,
+  after one unmeasured launch of each. It uses the hold time and judge from startup-gate.py and fails when
+  the interpreter's median exceeds footprint-gate.json's idle allowance, including inconclusive increases.
+  This local comparison needs both engines. `scripts/bench.py --engine art --cold --mem` needs only the
+  standalone build and starts the JAR directly on Windows. `--min-saving PERCENT` sets an additional minimum RSS reduction per screen.
+  `--cycles` and `--compose-cycles` check recreation, navigation and Compose interactions. They fail
+  on more than 32 MiB of idle growth after cooldown. See docs/art.md for the paired measurements.
+- `scripts/art-arm64-check.py` verifies an ARM64-only APK through either launcher. On Linux x86-64,
+  `--compare 3` compares identical DEX and libraries rebuilt for x86-64 with the default runtime.
+  `--cycles 500` checks JNI call counts, guest memory and idle RSS. The Windows workflow runs 100 cycles.
+  `scripts/art-arm64-apks.py --fetch` is a separate trusted APK check. It downloads pinned GitHub
+  releases to work/arm-corpus and verifies their hashes before running. See docs/art-jni.md.
+- `scripts/art-issues.py` launches the same reduced issue cases headlessly on either engine.
+  `--case Guard` selects the bounded self-post check for #1455. `--native` on Linux builds a temporary
+  copy of issues-fixture.apk with a parent ELF library and a dependency exporting the JNI methods.
+  `--arm64` uses Zig 0.13 on Linux to cross-compile those libraries with target headers and
+  no host libc, forces ARM64 interpretation and checks the native call counter.
+  The checked-in APK contains no native code. `testapks/issues-fixture/build.sh` rebuilds it
+  with SDK 36. The regular interpreter check also runs its four managed activities in FrameworkTest.
+  `scripts/focus-check.py --engine art` repeats the existing phone and TV focus check on the interpreter.
+- `scripts/art-corpus.py` runs tracked fixtures or local trusted APKs in fresh interpreter processes.
+  `--pinned` selects named builds using `corpus.py`’s verified fetcher and cache.
+  `--sample-activities` enumerates the binary manifest in the built APK. `--rounds N` flags inconsistent
+  outcomes. `--jobs N` bounds simultaneous JVMs. `--require-all` also fails on known unsupported inputs and guest exceptions.
+- `scripts/art-jni-check.py` builds a JNI library for the host and runs `NativeTest` with `-Xcheck:jni`.
+  On Linux `scripts/build-art-elf.sh` adds an optional bridge (native.md). With a trusted ComposeApp debug
+  APK, `scripts/art-jni-check.py --compose` checks the original Android libraries against the checked-in copies
+  and exercises them in place. Passed on Linux x86-64 with JDK 17 and 24, including file descriptors,
+  registration overrides after a dependency load, JNI callbacks into Kotlin and repeated late registration.
+  See docs/art-jni.md for limits.
 - `scripts/check-activity-results.py` (the app part of ci-smoke, on the committed `testapks/result-fixture/result-fixture.apk`;
   `build.sh` there rebuilds it with Android SDK 36) checks nested result delivery, window focus (a late dialog's window
   hidden under a stopped activity) and finish-time snapshots in a headless instance. See test-app.md, “Test APKs”.
@@ -622,8 +655,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   in-process; a prototype), `corpus.md` (the offline app corpus: what it checks, how to add an app, the findings and
   which are real), `stub-census.tsv` and `stub-census-registered.txt` (generated: every framework native and what
   covers it; `scripts/stub-census.sh`).
-- `apksim.ps1`, `scripts/windows-check.ps1`, `.github/workflows/windows-wrapper.yml`: Windows (docs/windows.md). `apksim.ps1`
-  runs the Linux image in Docker Desktop and translates paths. It has no `param` block: PowerShell would match `-e`,
+- `apksim.ps1`, `scripts/windows-check.ps1`, `.github/workflows/windows-wrapper.yml`: Windows (docs/windows.md).
+  With an explicit `--engine art`, a plain launch runs `work/art.jar` with `art/jvm.options` before checking Docker
+  or rewriting arguments. `scripts/build-art.ps1` builds the jar with JDK 17+ and an empty class path, using the
+  same sources as `scripts/build-art.sh`. `windows-wrapper` exercises the JDK 17 core in Windows PowerShell
+  and the JDK 25 build with system SQLite and host JNI in PowerShell 7. It tests the local interpreter
+  with `scripts/art-check.py --windows powershell|pwsh` and the Docker client set to a nonexistent command.
+  A separate step uses the runner's GCC to build and exercise a Windows DLL through `scripts/art-jni-check.py`.
+  By default `apksim.ps1` runs the Linux image in Docker Desktop and translates paths. It has no `param` block: PowerShell would match `-e`,
   `-v` and `-d` to its common parameters and drop `--`, so `-Port` and `-Apps` are read from `$args` and the rest goes
   to apksim as it came. Both operands of `-e` are passed as typed (a key named like a folder in the current folder is
   still a key), and so is the one operand of the options in `$LiteralOptions` (`--bundles-redact`, `--isolate-classes`,
@@ -645,11 +684,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the literal operands arrive unchanged beside a folder named `tablet`, `--shot`/`--xml` values that do not exist yet
   are translated and their folder created (`--shot=PATH` becomes two arguments: the launcher's parser has no `=` form),
   an output outside the current folder is refused, a folder outside it is mounted `:ro`, and only the current folder
-  is read-write. Run against the script before the redaction change, 10 of its 39 cases failed. `windows-wrapper` runs
-  it on `windows-latest` under Windows PowerShell 5.1 and PowerShell 7 when one of the three files changes (a step for
+  is read-write. It also checks that a missing local engine never falls back to the image and an extra named
+  `--engine` stays literal. Run against the script before the redaction change, 10 of its 39 cases failed. `windows-wrapper` runs
+  it on `windows-latest` under Windows PowerShell 5.1 and PowerShell 7 when the wrapper or interpreter changes (a step for
   each shell: `shell:` takes no `matrix` value, which actionlint rejects; not required; it needs no Docker, image or
-  secret). A real engine was run for the headless `--shot`, `serve` and `control` only; `instrument` and `pull` were
-  not.
+  secret). Real Docker runs covered headless `--shot`, `serve` and `control`.
+  On Linux x86-64 with pwsh 7.4.19 and JDK 17, three alternating launches of each fixture ran headless with
+  control. Six seconds after rasterizing the first frame the Java process held a median of
+  61 MiB RSS for keyboard and 62 MiB for focus, with 3 MiB of heap in use. Each `pwsh -File` process held
+  another 93–101 MiB RSS, including shared pages. Batch runners can invoke Java directly (docs/windows.md). The numbers cover
+  these small fixtures on Linux only. Windows working sets and the full app memory gate need separate runs.
 - `website/`, `scripts/docs-site.py`, `.github/workflows/docs.yml`: the documentation site
   (https://apksim.dev, Zensical with the Material theme, on Firebase Hosting in the Google Cloud project
   `apksim`: `website/firebase.json`). `README.md` is a concise summary pointing to the site; the site's pages come

@@ -241,7 +241,7 @@ static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
 static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(fd, s); }
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
-static long s_gettid(void) { return syscall(SYS_gettid); }
+static long s_gettid(void) { return art_guest_tid(syscall(SYS_gettid)); }
 // The kernel's, or the seals of a region of shared memory (../sharedmem.c).
 static int s_fcntl(int fd, int cmd, long arg) {
   if (cmd == 1034 /* F_GET_SEALS */) {
@@ -254,6 +254,9 @@ static int s_fcntl(int fd, int cmd, long arg) {
 // The kernel's, but for signals and masks (../bionic_signals.c) and F_GET_SEALS. A library's own system calls do not come here.
 static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   long r;
+#ifdef APKSIM_STANDALONE_ART
+  if (n == SYS_gettid) return s_gettid();
+#endif
   if (signal_syscall(n, a, b, c, d, &r)) return r < 0 ? -1 : r;
   if (n == SYS_fcntl && b == 1034 /* F_GET_SEALS */) return s_fcntl((int)a, (int)b, c);
   return syscall(n, a, b, c, d, e, f);

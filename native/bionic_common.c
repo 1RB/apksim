@@ -391,11 +391,20 @@ static size_t log_size;
 static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t log_came = PTHREAD_COND_INITIALIZER;
 
+#ifdef APKSIM_STANDALONE_ART
+// Each VM loads a private bridge. Publish before the first APK module's constructors run.
+static int art_main_tid;
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeMainTid(JNIEnv *env, jclass owner, jint tid) {
+  art_main_tid = tid;
+}
+int art_guest_tid(int tid) { return tid == art_main_tid ? getpid() : tid; }
+#endif
+
 static int64_t log_thread(void) {
 #ifdef __APPLE__
   return bionic_gettid();
 #else
-  return syscall(SYS_gettid);
+  return art_guest_tid(syscall(SYS_gettid));
 #endif
 }
 
@@ -513,10 +522,10 @@ static int s_pthread_gettid_np(pthread_t t) {
 #ifdef __APPLE__
   return (int)bionic_gettid_of(t);
 #else
-  if (pthread_equal(t, pthread_self())) return (int)syscall(SYS_gettid);
+  if (pthread_equal(t, pthread_self())) return art_guest_tid(syscall(SYS_gettid));
   // The kernel's clock of a thread has its number in it: ~number << 3, and the kind of clock.
   clockid_t clock;
-  return pthread_getcpuclockid(t, &clock) ? -1 : (int)~(clock >> 3);
+  return pthread_getcpuclockid(t, &clock) ? -1 : art_guest_tid((int)~(clock >> 3));
 #endif
 }
 

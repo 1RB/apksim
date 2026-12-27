@@ -128,6 +128,11 @@ long bionic_gettid(void);              // the thread's number as Java and /proc 
 long bionic_gettid_of(pthread_t t);    // another's; -1: there is none (macOS)
 void bionic_pthread_exit(void *value);  // runs what the thread has pushed
 #ifdef __linux__
+#ifdef APKSIM_STANDALONE_ART
+int art_guest_tid(int tid);             // Java main appears as the process leader in this VM
+#else
+static inline int art_guest_tid(int tid) { return tid; }
+#endif
 void leave_thread(void *value);         // linux/bionic_linux.c: ends a thread of the app's; returns for another's
 #endif
 // bionic_common.c: what both hosts' shims share.

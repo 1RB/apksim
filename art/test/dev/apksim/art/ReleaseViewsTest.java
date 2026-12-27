@@ -1,0 +1,39 @@
+package dev.apksim.art;
+
+import java.awt.image.BufferedImage;
+import java.nio.file.Path;
+
+/** Exercise the actual resource tables, binary layouts and vector paths in the pinned Fossify APKs. */
+public final class ReleaseViewsTest {
+  public static void main(String[] args) throws Exception {
+    for (String path : args) {
+      Apk apk = Apk.read(Path.of(path));
+      String pkg = apk.manifest().packageName();
+      Vm vm = new Vm(apk.files(), pkg);
+      vm.resources.configure(Path.of(path), "en-US");
+      int layout = vm.resources.identifier("bottom_tablayout_item", "layout", pkg);
+      Vm.Obj inflater = Layouts.from(vm, vm.allocate("Landroid/content/Context;"));
+      var root = (Vm.Obj) vm.call(inflater, "inflate", "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", layout, null, 0);
+      View tab = (View) root.data;
+      if (!tab.vertical || tab.children.size() != 2) throw new AssertionError("tab layout");
+      View icon = tab.children.get(0), label = tab.children.get(1);
+      if (!icon.role.equals("ImageView") || icon.sizeW != 56 || icon.sizeH != 56 || icon.id <= 0 ||
+          !label.role.equals("TextView") || label.maxLines != 1 || label.padTop <= 0)
+        throw new AssertionError(pkg + " XML values " + icon.sizeW + " " + label.maxLines + " " + label.padTop);
+      for (String name : new String[]{"abc_vector_test", "ic_camera_vector"}) {
+        var peer = Drawables.load(vm, vm.resources.identifier(name, "drawable", pkg));
+        var pixels = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        var g = pixels.createGraphics();
+        try {
+          ((Drawables) peer.data).render(peer, g, 0, 0, 64, 64, null);
+        } finally {
+          g.dispose();
+        }
+        int painted = 0;
+        for (int value : pixels.getRGB(0, 0, 64, 64, null, 0, 64)) if ((value >>> 24) != 0) painted++;
+        if (painted < 100 || painted == 4096) throw new AssertionError(name + " coverage " + painted);
+      }
+      System.out.println(pkg + " layout and vector checks passed");
+    }
+  }
+}

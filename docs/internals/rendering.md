@@ -3,6 +3,23 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Optional DEX interpreter
+
+`GuestGraphics` connects View drawing to guest DEX callbacks. `GuestCanvas` supplies a Java2D software
+canvas translated into view coordinates, including during a custom group's `super.dispatchDraw`.
+TextureView uses a premultiplied ARGB buffer and calls the app's surface listener after layout, on resize,
+post and detach. The first draw and screenshots rasterize immediately. An idle headless app retains only
+its requested texture buffers. ObjectAnimator advances float properties from the framework clock.
+The software path approximates elevation and normal blur masks with three moving averages on the shape's
+alpha. It has no hardware RenderNode display lists or hardware layer effects. Y rotation uses orthographic
+projection and grouped alpha can differ on overlapping children.
+
+`GraphicsTest` in `scripts/art-check.py` launches the unmodified shadow and picture fixtures. It checks
+pixels of all twelve cards, movement and reversal at fixed times, matching path and round rectangle
+shadows, and a texture's colors before and after ticks, scrolling, removal, resize and bitmap capture.
+It also drives dialog and keyboard steps. The tests use the fixture's software drawing branches.
+The default engine's HWUI and partial-frame checks below remain separate.
+
 ## Code notes
 - The host draws into its own surface. ViewRootImpl never gets a valid surface on which to
   submit its frame commit callbacks. Before each main-looper hardware window's `dispatchOnDraw`,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Times launches: Enter to window, and Enter to first app frame.
-Usage: bench.py RUNS APK [APK...] [--cold|--warm] [--mem] [--headless] [--load N[,N...]]
+Usage: bench.py RUNS APK [APK...] [--engine apksim|art] [--cold|--warm] [--mem] [--headless] [--load N[,N...]]
 
 Cold launches start a JVM (APKSIM_STANDBY=0). Warm ones are handed to a standby (Standby.java), the normal case on a
 Mac once anything has launched from this folder: each waits until the standby is ready, as it is when launches are
@@ -8,7 +8,8 @@ seconds apart. Both are measured unless --cold or --warm is given.
 
 --mem also reports memory: each launch then runs headless with a control port and, 5 s after its first frame, reads
 `stats` footprintMb (the physical footprint, as `footprint PID` shows it) before quitting; with warm launches, the
-standby's footprint too.
+standby's footprint too. With --engine art there is only a cold launch. On Windows the benchmark
+starts the jar directly so a waiting PowerShell process is not needed per launch.
 
 --load N[,N...] also times launches on a busy machine: N processes each spinning on a core while the launch runs (N a
 number, `cores` or `2x` for twice the cores), so the answer does not depend on what else the Mac happens to be doing.
@@ -45,6 +46,14 @@ loads = [load_count(w) for w in (option("--load") or "").split(",") if w]
 load_qos = option("--load-qos") or "default"
 if load_qos not in ("default", "utility", "background"):
     sys.exit("--load-qos background|utility|default")
+engine = option("--engine") or "apksim"
+if engine not in ("apksim", "art"):
+    sys.exit("--engine apksim|art")
+if engine == "art":
+    if "--warm" in argv:
+        sys.exit("the art engine has no standby, use --cold")
+    if "--cold" not in argv:
+        argv.append("--cold")
 args = [a for a in argv if not a.startswith("--")]
 headless = "--headless" in argv
 modes = [m for m in ("cold", "warm") if "--" + m in argv] or ["cold", "warm"]
@@ -52,6 +61,12 @@ runs = int(args[0])
 launcher = os.path.join(root, "apksim")
 client = os.path.join(root, "work", "runtime", "apksim-client")
 mem = "--mem" in argv
+launch_cmd = [launcher]
+if engine == "art":
+    if os.name == "nt":
+        java = os.path.join(os.environ["JAVA_HOME"], "bin", "java.exe") if os.getenv("JAVA_HOME") else "java.exe"
+        launch_cmd = [java, "@" + os.path.join(root, "art", "jvm.options"), "-jar", os.path.join(root, "work", "art.jar")]
+    launch_cmd += ["--engine", "art"]
 
 
 def ctl(port, cmd):
@@ -69,7 +84,7 @@ def footprint_mb(pid):
 
 def launch_mem(apk, env):
     """One launch, held 5 s past its first frame: (window ms, first frame ms, footprint MB)."""
-    p = subprocess.Popen([launcher, "--no-network", "--headless", "--control", "auto", apk], stderr=subprocess.PIPE,
+    p = subprocess.Popen(launch_cmd + ["--no-network", "--headless", "--control", "auto", apk], stderr=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, text=True, env=env)
     marks = {}
     first_frame = threading.Event()
@@ -158,7 +173,7 @@ def launch(apk, mode, load):
         if mem:
             w, f, fp = launch_mem(apk, env)
         else:
-            cmd = [launcher, "--no-network", "--exit-after-first-frame"] + (["--headless"] if headless else []) + [apk]
+            cmd = launch_cmd + ["--no-network", "--exit-after-first-frame"] + (["--headless"] if headless else []) + [apk]
             p = subprocess.run(cmd, capture_output=True, text=True, env=env)
             w = re.search(r"window-open\s+(\d+) ms", p.stderr)
             f = re.search(r"first-frame\s+(\d+) ms", p.stderr)
@@ -169,7 +184,7 @@ def launch(apk, mode, load):
 for apk in args[1:]:
     for mode in modes:
         if mode == "warm" and not os.path.exists(client):
-            print(f"{apk.split('/')[-1]:32} warm: no standby client (scripts/build-native.sh)")
+            print(f"{os.path.basename(apk):32} warm: no standby client (scripts/build-native.sh)")
             continue
         conditions = [0] + loads
         window, frame, fps, standbys = ({c: [] for c in conditions} for _ in range(4))
@@ -179,7 +194,7 @@ for apk in args[1:]:
                 if got is None:
                     break
                 w, f, fp, standby = got
-                if fp is not None: fps[load].append(fp)
+                if fp is not None and fp >= 0: fps[load].append(fp)
                 if standby is not None: standbys[load].append(standby)
                 # Headless (--mem, --headless, and Linux, which has no window) has no window-open mark.
                 if f is not None and (w is not None or mem or headless or sys.platform != "darwin"):
@@ -187,7 +202,7 @@ for apk in args[1:]:
                     if w is not None: window[load].append(w)
                 time.sleep(0.5)
         for load in conditions:
-            name = f"{apk.split('/')[-1]:32} {mode}" + (f"  load {load:<3}" if loads else "")
+            name = f"{os.path.basename(apk):32} {mode}" + (f"  load {load:<3}" if loads else "")
             if not frame[load]:
                 print(name, "FAILED"); continue
             shown = f"window median {statistics.median(window[load]):5.0f} ms   " if window[load] else ""

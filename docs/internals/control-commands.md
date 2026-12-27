@@ -5,6 +5,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Control commands
 
+For the optional interpreter's subset see docs/art.md. Its `Stats.read` reports `frames`, `heapUsedMb`,
+`footprintMb`, `cpuMs` and `pid` in the default engine's units, plus `engine=art`, loaded guest classes and
+executed DEX instructions. ARM64 translation adds JNI invocation count `arm64Calls`, CPU steps
+`arm64Instructions` and live guest mapping bytes `arm64Bytes`. Linux reads VmRSS. On a Mac and Windows only an explicit request runs a system helper
+to get physical footprint or the working set, respectively. After three seconds it stops the helper and
+reports `-1` for unavailable memory figures.
+
+The interpreter's `open URL` delivers a VIEW Intent through `onNewIntent` only to the current exported
+`singleTop` activity with a matching scheme-only VIEW/DEFAULT filter. `ArtManifest` excludes filters
+with other data restrictions. `Extras` holds an immutable URI, including decoded query access for the
+APK. The command never opens the host browser. See rendering.md for the two graphics fixtures.
+
 Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of the app's time and of real time, whichever takes longer, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
 velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events: the app's clock, which also stamps each move, and after a turn that took long
 the moves missed meanwhile go out as the event's history, 8 ms apart, as a device's do; before 2026-11-13 it held

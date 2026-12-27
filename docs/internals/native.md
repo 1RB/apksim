@@ -3,6 +3,41 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Standalone DEX interpreter
+
+The optional [JNI path](../art-jni.md) starts only with `--engine art --allow-native`. `GuestNatives`
+selects one ABI per VM. On x64 Linux and Windows, ARM64-only apps use `ArmRuntime`, as do launches
+with `--translate-arm64`. `ArmElf` streams ELF segments into `ArmMemory`, resolves dependencies and
+relocations, installs static TLS and runs constructors. `ArmCpu` and `ArmSimd` decode AArch64 in place.
+`ArmJni` maps guest table calls to DEX objects and callbacks. `ArmLibc` handles selected Bionic calls.
+Guest addresses never become host pointers. Worker shutdown frees the thread's stack and TLS.
+
+On the host JNI path, `GuestNatives`
+creates a class loader per VM, parented to the platform loader. Its copy of `GuestNatives.Load` calls
+`System.load` so that JNI looks up the right loader. `NativeClass` emits JNI declarations and forwarding
+methods for supported primitive, string and array signatures. Guest app code stays in DEX. Each forwarder
+uses a typed method handle to re-enter the interpreter, preserving return values and Java exceptions.
+Looking up a peer class leaves the guest's static initializer untouched. Native calls cache a method handle
+and marshal raw DEX words through the interpreter's primitive conversions. The receiver and its peer hold
+each other directly so a JNI global reference keeps the guest alive, without a VM-wide map that could
+invoke guest equals or hashCode. Guest fields and guest constructors remain unavailable to JNI.
+
+On Linux `scripts/build-art-elf.sh` builds `work/art-elf.so` from the Docker loader sources with
+`APKSIM_STANDALONE_ART`. In that build `nativeLoad` leaves the global JNI table intact and skips bindings
+to the default framework's classes. The interpreter's separate `dev.apksim.ElfLoader` has the same
+binary name to match the existing JNI entry points and lives only on the standalone class path.
+The bridge and ABI directory are private copies per loader. The loader binds exports before `JNI_OnLoad`,
+dependencies first, recording which modules have already been bound. The existing Linux ABI supports
+direct JNI function pointers. Windows and macOS take host builds on this path.
+
+For #1455, the standalone loader records the Java main thread's Linux TID when native support is enabled.
+It passes that ID to the private bridge before loading the first APK library, even when a worker does
+the load. The guest sees the PID for this thread through Bionic gettid, pthread_gettid_np and the
+syscall wrapper for SYS_gettid. Other threads keep their Linux IDs. This leaves the host kernel,
+inlined system calls and host JNI libraries untouched. The standalone bridge also exposes
+`ro.build.version.sdk` for NDK headers that inline the API level lookup (#1366).
+Run `python3 scripts/art-issues.py --native --case NativeIds` after rebuilding both the jar and the bridge.
+
 ## Code notes
 - `ElfLoader`, `Natives`: load the APK's arm64 `.so` files through `native/`.
 - `ApplicationInfo.nativeLibraryDir` (and `nativeLibraryRootDir`) is the folder the libraries are extracted to

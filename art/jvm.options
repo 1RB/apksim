@@ -1,0 +1,14 @@
+-XX:+UseSerialGC
+-XX:+UseCompressedOops
+-XX:TieredStopAtLevel=1
+-XX:CICompilerCount=1
+-XX:ReservedCodeCacheSize=64m
+-Xmn24m
+-Xms40m
+-Xmx512m
+-Xss2m
+-XX:SurvivorRatio=4
+-XX:MaxHeapFreeRatio=25
+-XX:MinHeapFreeRatio=10
+-XX:SoftRefLRUPolicyMSPerMB=0
+--enable-native-access=ALL-UNNAMED

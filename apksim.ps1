@@ -1,8 +1,11 @@
 <#
 .SYNOPSIS
-  apksim on Windows: runs the Linux image in Docker Desktop (WSL2 backend), headless.
+  apksim on Windows runs the Linux image in Docker Desktop by default.
 
 .DESCRIPTION
+  .\apksim.ps1 --engine art [options] app.apk      experimental local DEX interpreter (JDK 17+, scripts\build-art.ps1)
+
+  Docker Desktop (WSL2 backend):
   .\apksim.ps1 [apksim options] app.apk            run an APK headless (e.g. --exit-after-first-frame --shot out\app.png)
   .\apksim.ps1 serve [-Apps DIR|FILE] [-Port N]    interactive session in your browser (apksim serve)
   .\apksim.ps1 instrument app.apk test.apk [opts]  run an androidTest suite (scripts/instrument.py), JUnit XML via --xml
@@ -10,7 +13,7 @@
   .\apksim.ps1 pull                                pull the image
   .\apksim.ps1 shell                               shell in the image
 
-  Only -Port and -Apps are read here. Every other argument, including -e, -v and --, goes to apksim unchanged (this
+  For Docker only -Port and -Apps are read here. Every other argument, including -e, -v and --, goes to apksim unchanged (this
   script has no param block, so PowerShell's own common parameters do not match them). From a PowerShell prompt, quote
   what PowerShell would read itself: a.B,c.D is a list and a bare -- is dropped, so write
     .\apksim.ps1 instrument app.apk test.apk -e class 'a.B,c.D' '--' --device tablet
@@ -27,7 +30,7 @@
   mean to share. `serve` mounts it read-only. This script, when it is inside the current folder, is mounted read-only
   over itself. An existing file or folder elsewhere has its folder mounted read-only. The values of --shot and --xml
   must be under the current folder (their parent folder is created).
-  No native window on Windows: use `serve` for an interactive view.
+  For an interactive view of the Docker image use `serve`.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +50,46 @@ $LiteralOptions = @(
   '--network-match', '--network-ignore-query', '--network-ignore-header', '--network-host', '--ignore', '--diff',
   '--shard-label', '--source-prefix', '--order', '--record', '--record-format'
 )
+
+# The local engine takes Windows paths as typed. Decide before probing Docker or changing any arguments.
+# A literal pattern or an instrumentation extra named --engine must never select a local process.
+for ($i = 0; $i + 1 -lt $args.Count; $i++) {
+  $a = [string]$args[$i]
+  if ($a -ceq '-e') { $i += 2; continue }
+  if ($LiteralOptions -ccontains $a -or $OutputOptions -ccontains $a) { $i++; continue }
+  if ($a -cne '--engine' -or $args[$i + 1] -cne 'art') { continue }
+  if ($args[0] -in 'serve','control','instrument','pull','shell') {
+    [Console]::Error.WriteLine('--engine art requires a plain launch. Use --control PORT for the control channel.')
+    exit 2
+  }
+  $jar = Join-Path $PSScriptRoot 'work/art.jar'
+  $options = Join-Path $PSScriptRoot 'art/jvm.options'
+  if (-not (Test-Path -LiteralPath $jar -PathType Leaf) -or -not (Test-Path -LiteralPath $options -PathType Leaf)) {
+    [Console]::Error.WriteLine('Missing local engine. Run .\scripts\build-art.ps1 from the source checkout first.')
+    exit 2
+  }
+  $java = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
+  if ($env:JAVA_HOME) { $java = Join-Path $env:JAVA_HOME "bin/$java" }
+  if (-not (Get-Command $java -CommandType Application -ErrorAction SilentlyContinue)) {
+    [Console]::Error.WriteLine('--engine art needs a JDK 17 or newer. Set JAVA_HOME or put java on PATH.')
+    exit 2
+  }
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell may report stderr output as an error
+  if ($args -ccontains '--allow-native') {
+    # A loaded DLL stays locked until java.exe exits, past the JVM's deleteOnExit hook.
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('apksim-art-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+    try {
+      & $java "@$options" "-Djava.io.tmpdir=$tmp" -jar $jar @args
+      exit $LASTEXITCODE
+    } finally {
+      Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+  } else {
+    & $java "@$options" -jar $jar @args
+    exit $LASTEXITCODE
+  }
+}
 
 # -Port and -Apps are the only arguments read here; everything else is kept as it came.
 $Port = 0
