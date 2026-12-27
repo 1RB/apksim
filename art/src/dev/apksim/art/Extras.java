@@ -247,7 +247,10 @@ final class Extras {
       case "getBundleExtra(Ljava/lang/String;)Landroid/os/Bundle;", "getBundle(Ljava/lang/String;)Landroid/os/Bundle;" -> {
         return extras.values.get(args[0]) instanceof Obj o && o.type.equals(BUNDLE) ? o : null;
       }
-      case "getStringArray(Ljava/lang/String;)[Ljava/lang/String;" -> {
+      case "getIntArrayExtra(Ljava/lang/String;)[I", "getIntArray(Ljava/lang/String;)[I" -> {
+        return extras.values.get(args[0]) instanceof int[] numbers ? numbers : null;
+      }
+      case "getStringArrayExtra(Ljava/lang/String;)[Ljava/lang/String;", "getStringArray(Ljava/lang/String;)[Ljava/lang/String;" -> {
         return extras.values.get(args[0]) instanceof String[] strings ? strings : null;
       }
       case "getByteArrayExtra(Ljava/lang/String;)[B", "getByteArray(Ljava/lang/String;)[B" -> {
@@ -266,7 +269,8 @@ final class Extras {
            "putIntegerArrayList(Ljava/lang/String;Ljava/util/ArrayList;)V",
            "putStringArrayList(Ljava/lang/String;Ljava/util/ArrayList;)V",
            "putInt(Ljava/lang/String;I)V", "putString(Ljava/lang/String;Ljava/lang/String;)V",
-           "putStringArray(Ljava/lang/String;[Ljava/lang/String;)V",
+           "putStringArray(Ljava/lang/String;[Ljava/lang/String;)V", "putIntArray(Ljava/lang/String;[I)V",
+           "putExtra(Ljava/lang/String;[Ljava/lang/String;)Landroid/content/Intent;", "putExtra(Ljava/lang/String;[I)Landroid/content/Intent;",
            "putBundle(Ljava/lang/String;Landroid/os/Bundle;)V", "putByteArray(Ljava/lang/String;[B)V" -> {
         extras.values.put((String) args[0], args[1]);
         return self;

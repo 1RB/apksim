@@ -47,6 +47,7 @@ final class View {
   Vm customOrder;
   boolean nestedScrolling, scrollContainer;
   int autofill;
+  boolean autoHandwriting = true;
   Object longClick;
   boolean longClickable;
   Object click, onTouch, onKey, onFocus, dragListener, tag;

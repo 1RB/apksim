@@ -226,6 +226,41 @@ final class GuestCanvas implements AutoCloseable {
 
   static Object invoke(String owner, Obj self, String method, Object[] a) {
     if (rect(owner)) return rectangle(self, method, a);
+    if (owner.equals(TYPE) && method.equals("<init>(Landroid/graphics/Bitmap;)V")) {
+      BufferedImage b = (BufferedImage) data(a[0]);
+      self.data = new GuestCanvas(b.createGraphics(), b.getWidth(), b.getHeight(), null);
+      return null;
+    }
+    if (owner.equals("Landroid/graphics/Bitmap;")) {
+      switch (method) {
+        case "getWidth()I" -> { return ((BufferedImage) self.data).getWidth(); }
+        case "getHeight()I" -> { return ((BufferedImage) self.data).getHeight(); }
+        case "createBitmap(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" -> {
+          Obj b = new Obj(owner);
+          b.data = buffer((int) a[0], (int) a[1]);
+          return b;
+        }
+        case "createBitmap(Landroid/graphics/Bitmap;IIIILandroid/graphics/Matrix;Z)Landroid/graphics/Bitmap;" -> {
+          BufferedImage src = (BufferedImage) data(a[0]);
+          int x = (int) a[1], y = (int) a[2], w = (int) a[3], h = (int) a[4];
+          if (x < 0 || y < 0 || w < 1 || h < 1 || x > src.getWidth() - w || y > src.getHeight() - h)
+            throw new Vm.Thrown(new IllegalArgumentException("invalid source rectangle"));
+          var t = a[5] == null ? new AffineTransform() : (AffineTransform) data(a[5]);
+          var bounds = t.createTransformedShape(new Rectangle(0, 0, w, h)).getBounds2D();
+          BufferedImage dst = buffer((int) Math.round(bounds.getWidth()), (int) Math.round(bounds.getHeight()));
+          Graphics2D g = dst.createGraphics();
+          try {
+            if ((int) a[6] != 0)
+              g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.translate(-bounds.getX(), -bounds.getY());
+            g.drawImage(src.getSubimage(x, y, w, h), t, null);
+          } finally { g.dispose(); }
+          Obj b = new Obj(owner);
+          b.data = dst;
+          return b;
+        }
+      }
+    }
     if (self != null && self.data instanceof GuestCanvas c) return c.canvas(method, a);
     switch (owner) {
       case "Landroid/graphics/PorterDuffColorFilter;" -> {
@@ -332,6 +367,7 @@ final class GuestCanvas implements AutoCloseable {
           case "preRotate(F)Z" -> { t.rotate(Math.toRadians(f(a[0]))); return 1; }
           case "preTranslate(FF)Z" -> { t.translate(f(a[0]), f(a[1])); return 1; }
           case "postTranslate(FF)Z" -> { t.preConcatenate(AffineTransform.getTranslateInstance(f(a[0]), f(a[1]))); return 1; }
+          case "postScale(FF)Z" -> { t.preConcatenate(AffineTransform.getScaleInstance(f(a[0]), f(a[1]))); return 1; }
           case "postScale(FFFF)Z" -> {
             double px = f(a[2]), py = f(a[3]);
             AffineTransform scale = AffineTransform.getTranslateInstance(px, py);

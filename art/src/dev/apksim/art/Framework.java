@@ -277,6 +277,7 @@ final class Framework {
   private final ArrayDeque<Start> pending = new ArrayDeque<>();
   private final ArrayDeque<Screen> closing = new ArrayDeque<>();
   final Loopers loopers;
+  private final FrameCallbacks frameCallbacks = new FrameCallbacks();
   final GuestGraphics graphics;
   void invalidate() { dirty = true; }
   private final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
@@ -580,6 +581,8 @@ final class Framework {
       }
     }
     if (owner.equals(Layouts.INFLATER)) return Layouts.invoke(vm, self, method, a);
+    if (owner.equals(FrameCallbacks.CHOREOGRAPHER) || owner.equals(FrameCallbacks.DATA) || owner.equals(FrameCallbacks.TIMELINE))
+      return frameCallbacks.invoke(vm, self, method, a);
     if (owner.equals(GuestText.BUILDER) || owner.equals(GuestText.INPUT) || owner.equals(GuestText.SELECTION))
       return GuestText.invoke(owner, self, method, a);
     if (owner.equals(WindowEdges.EDGES) || owner.equals(WindowEdges.BUILDER) || owner.equals(WindowEdges.TYPE)
@@ -883,6 +886,7 @@ final class Framework {
         case "onSaveInstanceState(Landroid/os/Bundle;)V", "onRestoreInstanceState(Landroid/os/Bundle;)V",
              "onWindowFocusChanged(Z)V", "onActivityResult(IILandroid/content/Intent;)V" -> {}
         case "reportFullyDrawn()V" -> { return null; }
+        case "isDestroyed()Z" -> { return bit(!stack.contains(screen)); }
         case "isFinishing()Z" -> { return bit(screen.finishing); }
         case "isChangingConfigurations()Z" -> { return bit(screen.recreate); }
         case "onCreate(Landroid/os/Bundle;)V", "onStart()V", "onRestart()V", "onResume()V", "onPause()V",
@@ -958,6 +962,15 @@ final class Framework {
         }
       }
       case IMM -> {
+        if (method.equals("isStylusHandwritingAvailable()Z")) return 0;
+        if (method.equals("isActive(Landroid/view/View;)Z"))
+          return bit(a[0] != null && stack.element().focus == view(a[0]));
+        if (method.equals("isAcceptingText()Z"))
+          return bit(stack.element().focus != null && stack.element().focus.edit);
+        if (method.equals("restartInput(Landroid/view/View;)V")) {
+          if (a[0] != null && stack.element().focus == view(a[0]) && view(a[0]).edit) invalidate();
+          return null;
+        }
         if (method.equals("showSoftInput(Landroid/view/View;I)Z")) {
           if (a[0] == null || stack.element().focus != view(a[0])) return 0;
           ime = soft;
@@ -1038,6 +1051,8 @@ final class Framework {
       case "setNestedScrollingEnabled(Z)V" -> v.nestedScrolling = (int) a[0] != 0;
       case "isNestedScrollingEnabled()Z" -> { return bit(v.nestedScrolling); }
       case "setImportantForAutofill(I)V" -> v.autofill = (int) a[0];
+      case "setAutoHandwritingEnabled(Z)V" -> v.autoHandwriting = (int) a[0] != 0;
+      case "isAutoHandwritingEnabled()Z" -> { return bit(v.autoHandwriting); }
       case "getImportantForAutofill()I" -> { return v.autofill; }
       case "setOverScrollMode(I)V" -> v.overScrollMode = (int) a[0];
       case "getOverScrollMode()I" -> { return v.overScrollMode; }
@@ -1384,6 +1399,14 @@ final class Framework {
         if (v.image != null) vm.call(v.image, "setTintList", "(" + Colors.LIST + ")V", a[0]);
       }
       case "getImageTintList()" + Colors.LIST -> { return v.imageTint; }
+      case "setImageBitmap(Landroid/graphics/Bitmap;)V" -> {
+        Obj drawable = null;
+        if (a[0] != null) {
+          drawable = vm.allocate(Drawables.BITMAP);
+          Drawables.invoke(vm, drawable, "<init>(Landroid/graphics/Bitmap;)V", a);
+        }
+        vm.call(v.peer, "setImageDrawable", "(" + Drawables.BASE + ")V", drawable);
+      }
       case "setImageResource(I)V", "setImageDrawable(" + Drawables.BASE + ")V" -> {
         v.image = a[0] instanceof Integer id ? id == 0 ? null : Drawables.load(vm, id) : (Obj) a[0];
         if (v.image != null && v.imageTint != null) vm.call(v.image, "setTintList", "(" + Colors.LIST + ")V", v.imageTint);
@@ -1511,7 +1534,7 @@ final class Framework {
     if (!ask) { answer.accept(false); return; }
     prompt.title.text = "Allow access to media?";
     prompt.title.bold = true;
-    prompt.message.text = "Only files inside this simulated device are shared.";
+    prompt.message.text = "Only media on this simulated device.";
     prompt.cancel = () -> answer.accept(false);
     for (boolean allow : new boolean[]{true, false}) {
       View option = prompt.line(32);

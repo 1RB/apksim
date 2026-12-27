@@ -32,11 +32,12 @@ final class AndroidContext {
   private static final String PREFERENCES = "Landroid/content/SharedPreferences;";
   private static final String EDITOR = "Landroid/content/SharedPreferences$Editor;";
   private static final String ACCESSIBILITY = "Landroid/view/accessibility/AccessibilityManager;";
+  private static final String TEXT_SERVICES = "Landroid/view/textservice/TextServicesManager;";
   private static final Map<String, String> SERVICES = Map.ofEntries(
       Map.entry("appwidget", WIDGET), Map.entry("jobscheduler", GuestJobs.SCHEDULER), Map.entry("activity", AM),
       Map.entry("wifi", WIFI), Map.entry("display", DM), Map.entry("connectivity", NETWORK), Map.entry("user", USER), Map.entry("sensor", SENSORS),
       Map.entry("uimode", UI), Map.entry("input_method", IMM), Map.entry("accessibility", ACCESSIBILITY),
-      Map.entry("location", "Landroid/location/LocationManager;"));
+      Map.entry("textservices", TEXT_SERVICES), Map.entry("location", "Landroid/location/LocationManager;"));
   private static final Set<String> NORMAL = Set.of("android.permission.VIBRATE", "android.permission.ACCESS_NETWORK_STATE",
       "android.permission.WAKE_LOCK", "android.permission.ACCESS_WIFI_STATE", "android.permission.INTERNET");
   private static final int UID = 10000;
@@ -146,6 +147,8 @@ final class AndroidContext {
   }
 
   static Object field(Vm vm, FieldRef f, Object receiver) {
+    if (receiver instanceof Obj o && f.owner().equals("Landroid/database/Observable;") && f.name().equals("mObservers"))
+      return o.data;
     if (f.owner().equals(WindowEdges.WINDOW) && f.name().equals("CONSUMED")) {
       Obj empty = vm.framework.context.instance(WindowEdges.WINDOW);
       empty.data = 7;
@@ -267,6 +270,11 @@ final class AndroidContext {
   }
 
   private synchronized Object settings(String owner, String method, Object[] a) {
+    if (method.equals("getUriFor(Ljava/lang/String;)Landroid/net/Uri;")) {
+      String table = owner.substring(owner.lastIndexOf('$') + 1, owner.length() - 1).toLowerCase(Locale.ROOT);
+      String key = java.net.URLEncoder.encode((String) a[0], java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+      return vm.callStatic(Extras.URI_TYPE, "parse", "(Ljava/lang/String;)" + Extras.URI_TYPE, "content://settings/" + table + "/" + key);
+    }
     if (method.equals("getString(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;")) {
       if (owner.endsWith("$Secure;") && "android_id".equals(a[1])) {
         if (androidId == null) androidId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -597,6 +605,8 @@ final class AndroidContext {
       }
       case "Landroid/animation/ValueAnimator;.getDurationScale()F" -> { return Float.floatToIntBits(1f); }
       case ACCESSIBILITY + ".isEnabled()Z", ACCESSIBILITY + ".isTouchExplorationEnabled()Z" -> { return 0; }
+      case TEXT_SERVICES + ".isSpellCheckerEnabled()Z" -> { return 0; }
+      case TEXT_SERVICES + ".getEnabledSpellCheckerInfos()Ljava/util/List;" -> { return List.of(); }
       case ACCESSIBILITY + ".addAccessibilityStateChangeListener(Landroid/view/accessibility/AccessibilityManager$AccessibilityStateChangeListener;)Z" -> {
         return accessibilityListeners.add(a[0]) ? 1 : 0;
       }
@@ -672,6 +682,7 @@ final class AndroidContext {
         var format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, vm.resources.locale());
         return format instanceof java.text.SimpleDateFormat f && f.toPattern().matches(".*[Hk].*") ? 1 : 0;
       }
+      case "Landroid/provider/MediaStore;.canManageMedia(Landroid/content/Context;)Z" -> { return 0; }
       case "Landroid/os/Environment;.isExternalStorageManager()Z", "Landroid/os/Environment;.isExternalStorageLegacy()Z",
            "Landroid/os/Environment;.isExternalStorageRemovable()Z" -> { return 0; }
       case "Landroid/os/Environment;.isExternalStorageEmulated()Z" -> { return 1; }
