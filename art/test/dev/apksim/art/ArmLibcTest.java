@@ -87,8 +87,40 @@ final class ArmLibcTest {
   }
 
   private void run() {
-    long out = mem.allocate(64);
+    long out = mem.allocate(128);
+    long exe = text("/proc/self/exe");
+    check(0, call("lstat64", exe, out));
+    check(0120000, mem.read(out + 16, 4) & 0170000);
+    long size = mem.read(out + 48, 8);
+    mem.write(out + size, 1, 99);
+    check(size, call("__readlink_chk", exe, out, 128, -1));
+    check(99, mem.read(out + size, 1));
+    String exePath = new String(mem.get(out, (int) size), StandardCharsets.UTF_8);
+    if (!exePath.equals("/system/bin/app_process64")) throw new AssertionError(exePath);
+    check(3, call("readlink", exe, out, 3));
+    try {
+      call("__readlink_chk", exe, out, 4, 3);
+      throw new AssertionError("readlink ignored destination limit");
+    } catch (IllegalArgumentException expected) {
+      if (!expected.getMessage().contains("exceeds buffer")) throw expected;
+    }
+    mem.free(exe);
     assets();
+    cpu.v[0] = Double.doubleToRawLongBits(-7.5);
+    cpu.v[1] = Double.doubleToRawLongBits(3.0);
+    call("fmod");
+    check(Double.doubleToRawLongBits(-1.5), cpu.v[0]);
+    cpu.v[0] = Float.floatToIntBits(-0.5f);
+    call("roundf");
+    check(Integer.toUnsignedLong(Float.floatToIntBits(-1)), cpu.v[0]);
+    check(0, call("gettimeofday", out, 0));
+    long micros = mem.read(out + 8, 8);
+    if (mem.read(out, 8) <= 0 || micros < 0 || micros >= 1_000_000) throw new AssertionError("bad timeval");
+    long cwd = call("getcwd", 0, 0);
+    check(47, mem.read(cwd, 2));
+    check(0, call("getcwd", cwd, 1));
+    check(34, mem.read(cpu.tls + 96, 4));
+    call("free", cwd);
     window(out);
     long word = text("  -0x1afz");
     check(-431, call("strtol", word, out, 0));

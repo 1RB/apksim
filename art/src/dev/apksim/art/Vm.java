@@ -124,7 +124,7 @@ final class Vm {
       return def.overridesEquality ? new AppObject(descriptor) : new Obj(descriptor);
     }
     if (!descriptor.startsWith("Landroid/") && !descriptor.startsWith("Ljava/")
-        && !descriptor.equals(AndroidJson.OBJECT) && !descriptor.equals(AndroidJson.ARRAY))
+        && !AndroidJson.handles(descriptor))
       throw new UnsupportedOperationException("missing class " + descriptor);
     return new Obj(descriptor);
   }
@@ -210,7 +210,7 @@ final class Vm {
 
   private static boolean platform(String type) {
     return type.startsWith("Landroid/") && !type.startsWith("Landroid/support/")
-        || type.equals(AndroidJson.OBJECT) || type.equals(AndroidJson.ARRAY);
+        || AndroidJson.handles(type);
   }
 
   private Definition definition(String type) {
@@ -455,7 +455,7 @@ final class Vm {
         return obj.toString();
       }
     }
-    if (owner.equals(AndroidJson.OBJECT) || owner.equals(AndroidJson.ARRAY))
+    if (AndroidJson.handles(owner))
       return AndroidJson.invoke(owner, (Obj) receiver, key, args);
     if (owner.startsWith("Landroid/")) return framework.invoke(owner, name, descriptor, receiver, args);
     return Core.invoke(this, owner, name, descriptor, params, receiver, args);

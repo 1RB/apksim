@@ -241,6 +241,8 @@ final class Framework {
 
     Object invoke(Obj self, String method, Object[] args) {
       switch (method) {
+        case "setTitle(Ljava/lang/CharSequence;)V" -> { title.text = text(args[0]); return null; }
+        case "setTitle(I)V" -> { title.text = vm.resources.text((int) args[0]); return null; }
         case "setTitle(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;" -> title.text = text(args[0]);
         case "setMessage(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;" -> message.text = text(args[0]);
         case "getWindow()Landroid/view/Window;" -> { return window; }
@@ -418,7 +420,20 @@ final class Framework {
   // Never start an activity reentrantly inside onCreate or a click listener.
   private void start(Start launch, Obj saved, Object retained) {
     String target = ((Extras) launch.intent.data).target;
-    if (target == null) throw new UnsupportedOperationException("Activity requires an explicit Intent");
+    if (target == null) {
+      Extras.Filter filter = ((Extras) launch.intent.data).filter();
+      String permission = switch (String.valueOf(filter.action())) {
+        case "android.settings.REQUEST_MANAGE_MEDIA" -> AndroidContext.MANAGE_MEDIA;
+        case "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" -> AndroidContext.MANAGE_FILES;
+        default -> null;
+      };
+      if (permission == null || !java.net.URI.create("package:" + context.pkg).equals(filter.data()))
+        throw new UnsupportedOperationException("Activity requires an explicit Intent: " + filter.action());
+      Screen caller = stack.element();
+      // The requesting dialog may have queued its own dismissal on this looper.
+      loopers.postMain(() -> specialAccess(caller, permission, launch.request));
+      return;
+    }
     target = context.activity(target);
     Screen old = saved == null ? stack.peek() : null;
     if (old != null) pause(old);
@@ -507,6 +522,8 @@ final class Framework {
   private static final String TEXT_CLOCK = "Landroid/widget/TextClock;";
   private final List<View> clocks = new ArrayList<>();
   private long nextSecond;
+  private final java.util.Set<View> scrollFrames = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private long nextScroll;
 
   private boolean refreshClock(View v, long time) {
     View.TextState state = v.textState();
@@ -530,11 +547,19 @@ final class Framework {
     if (compose.pending()) return 0;
     if (dirty || modalAttached || !pending.isEmpty() || !closing.isEmpty() || !finished() && stack.element().recreate) return 0;
     long delay = Math.min(graphics.delay(now()), Math.min(loopers.delay(now()), compose.effects.delay()));
+    if (!scrollFrames.isEmpty()) delay = Math.min(delay, Math.max(0, nextScroll - now()));
     return clocks.isEmpty() ? delay : Math.min(delay, Math.max(0, nextSecond - System.currentTimeMillis()));
   }
 
   void tick() {
     if (posted.getAndSet(false)) dirty = true;
+    if (!scrollFrames.isEmpty() && now() >= nextScroll) {
+      nextScroll = now() + 16;
+      for (View view : List.copyOf(scrollFrames)) {
+        scrollFrames.remove(view);
+        if (view.attached) vm.call(view.peer, "computeScroll", "()V");
+      }
+    }
     if (!clocks.isEmpty()) {
       long now = System.currentTimeMillis();
       if (now >= nextSecond || now + 1000 < nextSecond) {
@@ -1553,7 +1578,6 @@ final class Framework {
            "setCompoundDrawablesWithIntrinsicBounds(" + Drawables.BASE + Drawables.BASE + Drawables.BASE + Drawables.BASE + ")V",
            "setCompoundDrawablesRelativeWithIntrinsicBounds(" + Drawables.BASE + Drawables.BASE + Drawables.BASE + Drawables.BASE + ")V" ->
           v.textState().compound = a.clone();
-      case "getAutoSizeTextType()I" -> { return 0; }
       case "getKeyListener()Landroid/text/method/KeyListener;" -> { return v.textState().keyListener; }
       case "setKeyListener(Landroid/text/method/KeyListener;)V" -> v.textState().keyListener = a[0];
       case "getInputType()I" -> { return v.textState().inputType; }
@@ -1591,6 +1615,12 @@ final class Framework {
       case "getTextSize()F" -> { return Float.floatToIntBits(v.textSize); }
       case "setTextSize(IF)V" -> v.textSize = Math.round(Float.intBitsToFloat((int) a[1]) * ((int) a[0] == 0 ? 1 : 2));
       case "setAllCaps(Z)V" -> v.allCaps = (int) a[0] != 0;
+      case "setAutoSizeTextTypeWithDefaults(I)V" -> {
+        int type = (int) a[0];
+        if (type != 0 && type != 1) throw new Vm.Thrown(new IllegalArgumentException("invalid text size type"));
+        v.textState().autoSize = type == 1;
+      }
+      case "getAutoSizeTextType()I" -> { return bit(v.textState().autoSize); }
       case "setMaxLines(I)V" -> v.maxLines = (int) a[0];
       case "getMaxLines()I" -> { return v.maxLines; }
       case "setEllipsize(Landroid/text/TextUtils$TruncateAt;)V" -> v.ellipsizeEnd = a[0] != null;
@@ -1705,6 +1735,7 @@ final class Framework {
       }
       case "setOnFocusChangeListener(Landroid/view/View$OnFocusChangeListener;)V" -> v.onFocus = a[0];
       case "setOnKeyListener(Landroid/view/View$OnKeyListener;)V" -> v.onKey = a[0];
+      case "playSoundEffect(I)V" -> { return null; } // no guest audio device
       case "performClick()Z" -> { return bit(click(v)); }
       case "setFocusable(Z)V" -> v.focusable = (int) a[0] != 0;
       case "requestFocus()Z" -> {
@@ -1734,7 +1765,12 @@ final class Framework {
         if (((Key) ((Obj) a[1]).data).action == 1) v.dropdown = false;
         return 1;
       }
-      case "postInvalidateOnAnimation()V", "postInvalidate()V", "invalidate(IIII)V",
+      case "computeScroll()V" -> { return null; }
+      case "postInvalidateOnAnimation()V", "postInvalidate()V" -> {
+        if (vm.hasMethod(v.peer, "computeScroll", "()V")) scrollFrames.add(v);
+        invalidate();
+      }
+      case "invalidate(IIII)V",
            "invalidate(Landroid/graphics/Rect;)V" -> invalidate();
       case "setCursorVisible(Z)V", "setThreshold(I)V", "setAdapter(Landroid/widget/ListAdapter;)V",
            "invalidate()V" -> {}
@@ -1756,9 +1792,32 @@ final class Framework {
       vm.call(screen.activity, "onRequestPermissionsResult", "(I[Ljava/lang/String;[I)V", code, names, result);
     };
     if (!ask) { answer.accept(false); return; }
-    prompt.title.text = "Allow access to media?";
+    if (java.util.Arrays.asList(names).contains(AndroidContext.NOTIFY)) {
+      askAccess(prompt, names.length == 1 ? "Allow notifications?" : "Allow notifications and media access?",
+          "Only on this simulated device.", answer);
+    } else askAccess(prompt, "Allow access to media?", "Only media on this simulated device.", answer);
+  }
+
+  private void specialAccess(Screen screen, String permission, int request) {
+    if (screen != stack.peek() || screen.finishing) return;
+    Alert prompt = new Alert(screen);
+    java.util.function.Consumer<Boolean> answer = allow -> {
+      prompt.dismiss();
+      context.specialAccess(permission, allow);
+      // Settings returns RESULT_CANCELED. The caller queries the updated access itself.
+      if (request >= 0 && !compose.result(screen.activity, request, 0, null))
+        vm.call(screen.activity, "onActivityResult", "(IILandroid/content/Intent;)V", request, 0, null);
+    };
+    if (!context.declared(permission)) { answer.accept(false); return; }
+    boolean media = AndroidContext.MANAGE_MEDIA.equals(permission);
+    askAccess(prompt, media ? "Allow media management?" : "Allow access to all files?",
+        "Only on this simulated device.", answer);
+  }
+
+  private void askAccess(Alert prompt, String title, String message, java.util.function.Consumer<Boolean> answer) {
+    prompt.title.text = title;
     prompt.title.bold = true;
-    prompt.message.text = "Only media on this simulated device.";
+    prompt.message.text = message;
     prompt.cancel = () -> answer.accept(false);
     for (boolean allow : new boolean[]{true, false}) {
       View option = prompt.line(32);
@@ -1770,6 +1829,12 @@ final class Framework {
       option.click = (Runnable) () -> answer.accept(allow);
     }
     prompt.show();
+  }
+
+  private void activate(View v) {
+    if (v == null || !v.enabled) return;
+    if (vm.hasMethod(v.peer, "performClick", "()Z")) vm.call(v.peer, "performClick", "()Z");
+    else click(v);
   }
 
   private boolean click(View v) {
@@ -1869,7 +1934,7 @@ final class Framework {
       }
       if (handled) return "ok";
     }
-    if (code == 23 || code == 66) click(v);
+    if (code == 23 || code == 66) activate(v);
     else if (code == 67) {
       if (v != null && v.edit && !v.text.isEmpty()) {
         v.change(v.text.substring(0, v.text.offsetByCodePoints(v.text.length(), -1)));
@@ -1959,14 +2024,14 @@ final class Framework {
         View hit = activeRoot().hit(x, y);
         if (Touches.dispatch(vm, hit, x, y, x, y, 0, 0)) break;
         if (hit != null && hit.onDrag != null) hit.onDrag.accept(x - hit.left);
-        else click(hit);
+        else activate(hit);
       }
       case "tap-text" -> {
         if (arg.isBlank()) return "error: usage: tap-text TEXT";
         View target = activeRoot().match(arg);
         if (target == null) return "error: not found: " + arg;
         View hit = activeRoot().hit(target.x(), target.y());
-        if (!Touches.dispatch(vm, hit, target.x(), target.y(), target.x(), target.y(), 0, 0)) click(hit);
+        if (!Touches.dispatch(vm, hit, target.x(), target.y(), target.x(), target.y(), 0, 0)) activate(hit);
         return "tapped " + target.x() + "," + target.y();
       }
       case "back" -> back();

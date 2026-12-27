@@ -91,6 +91,72 @@ final class GuestReflection {
     }
   }
 
+  private record Parameterized(Object raw, List<Object> arguments) implements Dynamic.Target {
+    public boolean matches(String key) { return key.startsWith("getActualTypeArguments(")
+        || key.startsWith("getRawType(") || key.startsWith("getOwnerType("); }
+    public Object call(Vm vm, String key, Object[] words) {
+      if (key.startsWith("getRawType(")) return raw;
+      if (key.startsWith("getOwnerType(")) return null;
+      Object[] types = arguments.toArray();
+      vm.registerArray(types, "[Ljava/lang/reflect/Type;");
+      return types;
+    }
+  }
+
+  private record Wildcard(Object upper, Object lower) implements Dynamic.Target {
+    public boolean matches(String key) { return key.startsWith("getUpperBounds(") || key.startsWith("getLowerBounds("); }
+    public Object call(Vm vm, String key, Object[] words) {
+      Object bound = key.startsWith("getUpperBounds(") ? upper : lower;
+      Object[] bounds = bound == null ? new Object[0] : new Object[]{bound};
+      vm.registerArray(bounds, "[Ljava/lang/reflect/Type;");
+      return bounds;
+    }
+  }
+
+  // D8 splits long Signature annotations into an array of strings. Resolve only
+  // concrete class arguments here, keeping every class literal guest-local.
+  final class ClassSignature {
+    final String text;
+    int index;
+    ClassSignature(String text) { this.text = text; }
+    Object read(int depth) {
+      int start = index;
+      char kind = text.charAt(index++);
+      if (depth > 64) throw new Vm.Thrown(new java.lang.reflect.GenericSignatureFormatError());
+      if (kind == '+' || kind == '-' || kind == '*') {
+        Obj wildcard = new Obj("Ljava/lang/reflect/WildcardType;");
+        wildcard.data = new Wildcard(kind == '+' ? read(depth + 1) : vm.classObject("Ljava/lang/Object;"),
+            kind == '-' ? read(depth + 1) : null);
+        return wildcard;
+      }
+      if (kind != 'L')
+        throw new UnsupportedOperationException("non-concrete generic signature " + text);
+      while (text.charAt(index) != ';' && text.charAt(index) != '<') index++;
+      Object raw = vm.classObject(text.substring(start, index) + ";");
+      if (text.charAt(index++) == ';') return raw;
+      List<Object> args = new ArrayList<>();
+      while (text.charAt(index) != '>') args.add(read(depth + 1));
+      if (!text.startsWith(">;", index)) throw new UnsupportedOperationException("nested generic owner " + text);
+      index += 2;
+      Obj result = new Obj("Ljava/lang/reflect/ParameterizedType;");
+      result.data = new Parameterized(raw, List.copyOf(args));
+      return result;
+    }
+  }
+
+  private Object genericParent(String type) {
+    if (systemValue(type, "Signature") instanceof List<?> fragments) {
+      StringBuilder signature = new StringBuilder();
+      fragments.forEach(signature::append);
+      try { return new ClassSignature(signature.toString()).read(0); }
+      catch (IndexOutOfBoundsException error) {
+        throw new Vm.Thrown(new java.lang.reflect.GenericSignatureFormatError());
+      }
+    }
+    String parent = vm.superType(type);
+    return parent == null ? null : vm.classObject(parent);
+  }
+
   private record Annotation(String type, Map<String, Object> values) implements Dynamic.Target {
     public boolean matches(String key) { return key.contains("()") && !key.startsWith("getClass("); }
 
@@ -271,6 +337,7 @@ final class GuestReflection {
       case "getClassLoader()Ljava/lang/ClassLoader;":
         if (d.startsWith("[")) return vm.call(vm.classObject(d.substring(1)), "getClassLoader", "()Ljava/lang/ClassLoader;");
         return f == null ? null : loader;
+      case "getGenericSuperclass()Ljava/lang/reflect/Type;": return genericParent(d);
       case "getInterfaces()[Ljava/lang/Class;":
         String[] interfaces = f == null ? Core.interfaces(d) : f.interfacesOf(index);
         Object[] types = new Object[interfaces.length];

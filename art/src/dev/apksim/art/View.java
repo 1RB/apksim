@@ -32,6 +32,7 @@ final class View {
   static final class TextState {
     Object transform, keyListener, typeface, editableFactory, editorListener;
     String clock12, clock24, zone;
+    boolean autoSize;
     List<Object> watchers;
     Vm vm;
     Object[] compound;
@@ -254,7 +255,7 @@ final class View {
       w = textWidth(text.isEmpty() ? hint : text);
       int lines = edit ? 1 : Math.min(16, 1 + (w - 1) / limit);
       h = Math.round(textSize * 1.35f) * lines;
-    } else if (role.equals("TextView") || edit || button) {
+    } else if (role.equals("TextView") || role.equals("TextClock") || role.equals("Chronometer") || edit || button) {
       w = Math.max(button ? 128 : 0, Math.max(text.length(), hint.length()) * textSize * 3 / 5 + 32);
       h = Math.max(button || edit ? 96 : 56, textSize + 16);
       if (!edit && !button && maxLines > 1 && !ellipsizeEnd && limit > 24) {
@@ -310,6 +311,17 @@ final class View {
   }
 
   void place(int x, int y, int w, int h) {
+    if (textState != null && textState.autoSize && w > padLeft + padRight && h > padTop + padBottom) {
+      int low = 24, high = Math.min(224, h - padTop - padBottom);
+      String value = text.isEmpty() ? hint : text;
+      while (low < high) {
+        textSize = (low + high + 1) / 2;
+        if (textWidth(value) <= w - padLeft - padRight && textSize * 1.35f <= h - padTop - padBottom)
+          low = textSize;
+        else high = textSize - 1;
+      }
+      textSize = low;
+    }
     layoutRequested = false;
     int oldWidth = width, oldHeight = height;
     int oldLeft = localLeft, oldTop = localTop;

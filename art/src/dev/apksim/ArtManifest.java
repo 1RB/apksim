@@ -4,7 +4,12 @@ import java.util.*;
 
 /** Binary manifest launch selection for the standalone engine. No Android PackageManager on this class path. */
 public final class ArtManifest implements Axml.Visitor {
-  private String pkg, application, activity, launcher;
+  private String pkg, application, activity, launcher, versionName;
+  private int versionCode, versionCodeMajor;
+
+  public String versionName() { return versionName; }
+  public int versionCode() { return versionCode; }
+  public long longVersionCode() { return (long) versionCodeMajor << 32 | Integer.toUnsignedLong(versionCode); }
   private int best = Integer.MIN_VALUE, priority;
   private boolean main, category, applicationBack;
   private boolean singleTop, view, defaults, restricted;
@@ -70,7 +75,12 @@ public final class ArtManifest implements Axml.Visitor {
   @Override public void startTag(String tag, Map<String, String> attrs) {
     String name = attrs.get("android:name");
     switch (tag) {
-      case "manifest" -> pkg = attrs.get("package");
+      case "manifest" -> {
+        pkg = attrs.get("package");
+        versionName = attrs.get("android:versionName");
+        versionCode = integer(attrs.get("android:versionCode"));
+        versionCodeMajor = integer(attrs.get("android:versionCodeMajor"));
+      }
       case "uses-permission", "uses-permission-sdk-23" -> {
         if (name != null) permissions.add(name);
       }

@@ -268,7 +268,7 @@ final class Layouts {
     for (Attr a : attrs.items) {
       if (a.namespace == null || !a.namespace.equals("http://schemas.android.com/apk/res/android")) continue;
       switch (a.name) {
-        case "text", "hint", "contentDescription", "onClick", "tag" -> {
+        case "text", "hint", "contentDescription", "onClick", "tag", "format12Hour", "format24Hour", "timeZone" -> {
           Value value = resolved(a);
           if (value == null || value.type() != 3) continue;
           String text = a.literal == null ? vm.resources.string(value.data()) : a.literal;
@@ -276,6 +276,9 @@ final class Layouts {
             case "text" -> view.text = text;
             case "hint" -> view.hint = text;
             case "tag" -> view.tag = text;
+            case "format12Hour" -> vm.call(view.peer, "setFormat12Hour", "(Ljava/lang/CharSequence;)V", text);
+            case "format24Hour" -> vm.call(view.peer, "setFormat24Hour", "(Ljava/lang/CharSequence;)V", text);
+            case "timeZone" -> vm.call(view.peer, "setTimeZone", "(Ljava/lang/String;)V", text);
             case "contentDescription" -> view.description = text;
             case "onClick" -> view.click = (Runnable) () -> vm.call(context, text, "(Landroid/view/View;)V", view.peer);
           }

@@ -35,6 +35,8 @@ final class Core {
         java.util.concurrent.atomic.AtomicLong.class, java.util.concurrent.atomic.AtomicBoolean.class,
         java.util.regex.Pattern.class, java.util.regex.Matcher.class, java.util.regex.MatchResult.class, SecurityException.class,
         java.nio.Buffer.class, java.nio.ByteOrder.class, java.nio.ByteBuffer.class,
+        java.nio.CharBuffer.class, java.nio.ShortBuffer.class, java.nio.IntBuffer.class,
+        java.nio.LongBuffer.class, java.nio.FloatBuffer.class, java.nio.DoubleBuffer.class,
         java.nio.charset.Charset.class, java.nio.charset.StandardCharsets.class,
         InputStream.class, FilterInputStream.class, OutputStream.class, Closeable.class, Flushable.class, Reader.class, Writer.class,
         InputStreamReader.class, OutputStreamWriter.class, BufferedReader.class, BufferedWriter.class,
@@ -59,6 +61,7 @@ final class Core {
         java.time.temporal.WeekFields.class, java.time.temporal.ChronoField.class, java.time.temporal.ChronoUnit.class,
         java.time.temporal.TemporalField.class, java.time.temporal.Temporal.class, java.time.temporal.TemporalUnit.class,
         java.time.temporal.TemporalAccessor.class, java.time.format.FormatStyle.class, java.time.format.DateTimeFormatter.class,
+        java.lang.reflect.Type.class, java.lang.reflect.ParameterizedType.class, java.lang.reflect.WildcardType.class,
         java.io.Serializable.class, Cloneable.class, Throwable.class, Exception.class,
         RuntimeException.class, IllegalArgumentException.class, IllegalStateException.class, NullPointerException.class,
         Modifier.class, InvocationTargetException.class, NoSuchMethodException.class, NoSuchFieldException.class,
@@ -95,6 +98,7 @@ final class Core {
   }
 
   static boolean assignable(String actual, String target) {
+    if (actual.equals("Ljava/lang/Class;") && target.equals("Ljava/lang/reflect/Type;")) return true;
     Class<?> a = TYPES.get(actual), t = TYPES.get(target);
     return t != null && a != null && t.isAssignableFrom(a);
   }
@@ -452,6 +456,10 @@ final class Core {
         return null;
       }
       Method m = c.getMethod(name, signature);
+      // Android DEX targeting older releases uses Buffer return types for the
+      // position/limit/clear family. The JDK overrides them covariantly.
+      if (java.nio.Buffer.class.isAssignableFrom(c) && desc.endsWith(")Ljava/nio/Buffer;"))
+        m = java.nio.Buffer.class.getMethod(name, signature);
       String ret = desc.substring(desc.indexOf(')') + 1);
       if (Modifier.isStatic(m.getModifiers()) != (receiver == null) || !m.getReturnType().descriptorString().equals(ret)
           || name.equals("wait") || name.startsWith("notify") || name.equals("setDefault"))

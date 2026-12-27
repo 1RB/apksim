@@ -26,6 +26,8 @@ final class GuestThreads implements AutoCloseable {
   volatile boolean closed;
 
   static final class State {
+    // A guest context loader is metadata only. Never install it on a host thread.
+    volatile Object loader;
     final long id;
     int tid; // Only read and written by the thread itself.
     volatile String name;
@@ -278,6 +280,8 @@ final class GuestThreads implements AutoCloseable {
       if (self == null || !(self.data instanceof State state)) throw new UnsupportedOperationException(THREAD + "." + key);
       Thread thread = state.host;
       switch (key) {
+        case "setContextClassLoader(Ljava/lang/ClassLoader;)V": state.loader = a[0]; return null;
+        case "getContextClassLoader()Ljava/lang/ClassLoader;": return state.loader;
         case "getName()Ljava/lang/String;": return state.name;
         case "setName(Ljava/lang/String;)V": state.name = (String) Objects.requireNonNull(a[0]); return null;
         case "getId()J": return state.id;

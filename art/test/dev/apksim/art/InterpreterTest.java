@@ -318,6 +318,14 @@ public final class InterpreterTest {
   }
 
   private static void startupServices(Vm vm) {
+    Object type = vm.reflection.new ClassSignature("Ljava/util/List<+Ljava/lang/String;>;").read(0);
+    expect(vm.classObject("Ljava/util/List;"), vm.call(type, "getRawType", "()Ljava/lang/reflect/Type;"));
+    String types = "()[Ljava/lang/reflect/Type;";
+    Object bound = ((Object[]) vm.call(type, "getActualTypeArguments", types))[0];
+    Object upper = ((Object[]) vm.call(bound, "getUpperBounds", types))[0];
+    expect(vm.classObject("Ljava/lang/String;"), upper);
+    if (!vm.isInstance(upper, "Ljava/lang/reflect/Type;")) throw new AssertionError("class must implement Type");
+
     Object cache = vm.allocate("Landroid/util/LruCache;");
     vm.call(cache, "<init>", "(I)V", 2);
     String put = "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;";

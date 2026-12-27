@@ -30,7 +30,8 @@ final class GuestMedia {
   }
 
   private static boolean allowed(AndroidContext context, int type) {
-    return context.permission("android.permission.READ_EXTERNAL_STORAGE") == 0 ||
+    return context.permission(AndroidContext.MANAGE_FILES) == 0 ||
+        context.permission("android.permission.READ_EXTERNAL_STORAGE") == 0 ||
         context.permission("android.permission.READ_MEDIA_" + switch (type) {
           case 1 -> "IMAGES";
           case 2 -> "AUDIO";

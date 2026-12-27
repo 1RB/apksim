@@ -144,7 +144,8 @@ checks their pinned SHA-256 digests. Omit `--fetch` for cached runs. The script 
 relocates all 18 ARM64 libraries with placeholder imports. It then executes selected functions
 with the real interpreter and checks outputs in separate JVMs. The final stage attempts a normal
 headless app launch. Use `--launch-rounds 3 --require-start` to require three cold launches and a
-rendered PNG from each app. Each attempt prints exit statistics, including attempts stopped by
+rendered PNG from each app. The strict run also exercises the Gallery media permission flow
+and the Clock alarm tab through the controller whenever those apps reach a frame. Each attempt prints exit statistics, including attempts stopped by
 unsupported operations. These samples measure the process at exit and can differ from idle memory.
 
 For LocalSend only, the probe sets Flutter's launch extras `--ez enable-software-rendering true`
@@ -155,8 +156,8 @@ discovery and file transfers are unverified.
 
 | Release | Translated code checked over 1,000 rounds | App startup |
 |---|---|---|
-| Fossify Gallery 1.14.3, ARM64 only | Brightness, contrast, AndroidX conics and 400 Brotli decompressions | Reaches MainActivity and constructs its list views |
-| Fossify Clock 1.6.0, ARM64 selected | AndroidX conic conversion | Reaches MainActivity and creates its tabs and pager |
+| Fossify Gallery 1.14.3, ARM64 only | Brightness, contrast, AndroidX conics and 400 Brotli decompressions | Media permission flow reaches the search field on Linux |
+| Fossify Clock 1.6.0, ARM64 selected | AndroidX conic conversion | Displays the current time and changes tabs on Linux |
 | LocalSend 1.19.1, ARM64 only | Dart JNI reference round trips and 4,000 atomic increments across four threads | Starts the Dart VM and enters the AOT snapshot in software mode |
 
 Gallery and Clock use their own DEX bindings. LocalSend uses its DEX for Dart JNI and calls
@@ -165,8 +166,12 @@ kept the same live guest bytes after a warm-up. A second Linux run with `--round
 90,012 JNI calls across the three APKs, including warm-up, plus 4,000 measured Brotli decompressions.
 The live mappings after each test matched the warm-up exactly. The process RSS samples at the
 end of these native tests were 63 MiB for Gallery, 59 MiB for Clock and 63 MiB for LocalSend.
-No release app reached a first frame, so the
-fixture's idle memory reduction cannot be extrapolated to these apps.
+On Linux amd64, Gallery and Clock each produced first frames on three consecutive cold launches.
+These tests exercise the APK's actual views. They do not establish Gallery thumbnail display,
+alarm delivery, stopwatch timing or LocalSend transfers. The LocalSend snapshot has run Dart code
+and exchanged platform messages, but has yet to produce a verified Flutter screen. The fixture's
+idle savings cannot be extrapolated to these releases. See the Windows wrapper workflow for the
+manual, read-only Windows x64 run with the `release_apks` input.
 
 With the repository's debug ComposeApp and JDK 22+ SQLite support, `scripts/art-check.py` also
 runs the Compose UI suite with ARM64 selected. It calls the APK's JNI methods for dependency

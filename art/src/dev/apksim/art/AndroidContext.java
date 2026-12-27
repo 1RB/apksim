@@ -35,6 +35,7 @@ final class AndroidContext {
   private static final String TEXT_SERVICES = "Landroid/view/textservice/TextServicesManager;";
   private static final Map<String, String> SERVICES = Map.ofEntries(
       Map.entry("appwidget", WIDGET), Map.entry("jobscheduler", GuestJobs.SCHEDULER), Map.entry("activity", AM),
+      Map.entry("notification", GuestNotifications.MANAGER),
       Map.entry("shortcut", Shortcuts.MANAGER), Map.entry("wifi", WIFI), Map.entry("display", DM), Map.entry("connectivity", NETWORK), Map.entry("user", USER), Map.entry("sensor", SENSORS),
       Map.entry("uimode", UI), Map.entry("input_method", IMM), Map.entry("accessibility", ACCESSIBILITY),
       Map.entry("textservices", TEXT_SERVICES), Map.entry("location", "Landroid/location/LocationManager;"));
@@ -43,8 +44,9 @@ final class AndroidContext {
   private static final int UID = 10000;
   private final Vm vm;
   private final GuestAlarms alarms;
+  private final GuestNotifications notifications = new GuestNotifications();
   private final GuestContent content = new GuestContent();
-  private final String pkg;
+  final String pkg;
   private final long installed = System.currentTimeMillis();
   private final Map<String, Obj> objects = new HashMap<>();
   private final Set<Object> accessibilityListeners = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -204,6 +206,12 @@ final class AndroidContext {
       return context.content.uri(f.owner(), f.name());
     boolean tv = vm.framework.tv;
     return switch (f.owner() + "." + f.name()) {
+      case "Landroid/os/Environment;.DIRECTORY_DCIM" -> "DCIM";
+      case "Landroid/os/Environment;.DIRECTORY_DOWNLOADS" -> "Download";
+      case "Landroid/os/Environment;.DIRECTORY_PICTURES" -> "Pictures";
+      case "Landroid/os/Environment;.DIRECTORY_MOVIES" -> "Movies";
+      case "Landroid/os/Environment;.DIRECTORY_MUSIC" -> "Music";
+      case "Landroid/os/Environment;.DIRECTORY_DOCUMENTS" -> "Documents";
       case "Landroid/text/TextUtils$TruncateAt;.END" -> context.instance(f.type());
       case "Landroid/os/Build;.SUPPORTED_ABIS", "Landroid/os/Build;.SUPPORTED_64_BIT_ABIS" -> new String[]{vm.natives.abi()};
       case "Landroid/os/Build;.SUPPORTED_32_BIT_ABIS" -> new String[0];
@@ -231,6 +239,11 @@ final class AndroidContext {
       case "Landroid/content/res/Configuration;.uiMode" -> (context.nightMode == 2 ? 32 : 16) | (tv ? 4 : 1);
       case "Landroid/content/pm/ConfigurationInfo;.reqTouchScreen" -> tv ? 1 : 3;
       case "Landroid/content/pm/ConfigurationInfo;.reqNavigation" -> tv ? 2 : 1;
+      case "Landroid/content/pm/PackageInfo;.versionName" -> vm.framework.manifest.versionName();
+      case "Landroid/content/pm/PackageInfo;.versionCode" -> vm.framework.manifest.versionCode();
+      case "Landroid/content/pm/PackageInfo;.applicationInfo" -> context.packageItem("ApplicationInfo", context.pkg, 0);
+      // No verified signing identities or installer for a directly opened local APK.
+      case "Landroid/content/pm/PackageInfo;.signingInfo", "Landroid/content/pm/PackageInfo;.signatures" -> null;
       case "Landroid/content/pm/PackageInfo;.packageName", PROCESS_INFO + ".processName" -> context.pkg;
       case "Landroid/content/pm/PackageInfo;.firstInstallTime", "Landroid/content/pm/PackageInfo;.lastUpdateTime" -> context.installed;
       case PROCESS_INFO + ".pid" -> (int) ProcessHandle.current().pid();
@@ -249,12 +262,22 @@ final class AndroidContext {
     return (NORMAL.contains(name) || granted.contains(name)) && declared(name) ? 0 : -1;
   }
 
-  private boolean declared(String name) {
+  static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
+  static final String MANAGE_MEDIA = "android.permission.MANAGE_MEDIA";
+  static final String MANAGE_FILES = "android.permission.MANAGE_EXTERNAL_STORAGE";
+
+  synchronized void specialAccess(String permission, boolean allow) {
+    if (!MANAGE_FILES.equals(permission) && !MANAGE_MEDIA.equals(permission)) throw new IllegalArgumentException(permission);
+    if (allow && declared(permission)) granted.add(permission);
+    else granted.remove(permission);
+  }
+
+  boolean declared(String name) {
     return vm.framework.manifest != null && vm.framework.manifest.requests(name);
   }
 
   synchronized boolean requestable(String name) {
-    return MEDIA.contains(name) && declared(name) && !granted.contains(name);
+    return (MEDIA.contains(name) || NOTIFY.equals(name)) && declared(name) && !granted.contains(name);
   }
 
   synchronized int[] decide(String[] names, boolean allow) {
@@ -320,6 +343,11 @@ final class AndroidContext {
   private synchronized Object preference(Obj self, String method, Object[] a) {
     if (self.data instanceof PreferenceFile file) {
       switch (method) {
+        case "getAll()Ljava/util/Map;" -> {
+          Map<String, Object> copy = new HashMap<>();
+          file.values.forEach((key, value) -> copy.put(key, value instanceof Set<?> set ? new HashSet<>(set) : value));
+          return copy;
+        }
         case "getStringSet(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;" -> {
           Object value = file.values.get(a[0]);
           if (value == null) return a[1];
@@ -329,7 +357,9 @@ final class AndroidContext {
         case "contains(Ljava/lang/String;)Z" -> { return file.values.containsKey(a[0]) ? 1 : 0; }
         case "getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "getBoolean(Ljava/lang/String;Z)Z",
              "getInt(Ljava/lang/String;I)I", "getLong(Ljava/lang/String;J)J" -> {
-          return file.values.getOrDefault(a[0], a[1]);
+          Object value = file.values.getOrDefault(a[0], a[1]);
+          if (value instanceof Boolean bit) return bit ? 1 : 0;
+          return value;
         }
         case "edit()Landroid/content/SharedPreferences$Editor;" -> {
           Obj editor = vm.allocate(EDITOR);
@@ -353,7 +383,7 @@ final class AndroidContext {
         case "clear()" + EDITOR -> edit.clear = true;
         case "putString(Ljava/lang/String;Ljava/lang/String;)" + EDITOR, "putInt(Ljava/lang/String;I)" + EDITOR,
              "putLong(Ljava/lang/String;J)" + EDITOR, "putBoolean(Ljava/lang/String;Z)" + EDITOR ->
-            edit.changes.put((String) a[0], a[1]);
+            edit.changes.put((String) a[0], method.startsWith("putBoolean") ? (int) a[1] != 0 : a[1]);
         case "apply()V", "commit()Z" -> {
           if (edit.clear) edit.file.values.clear();
           edit.changes.forEach((k, v) -> {
@@ -434,6 +464,8 @@ final class AndroidContext {
   }
 
   Object invoke(String owner, String method, Obj self, Object[] a) {
+    if (owner.equals(GuestNotifications.MANAGER) || owner.equals(GuestNotifications.CHANNEL))
+      return notifications.invoke(this, self, method, a);
     if (owner.equals(GuestAlarms.MANAGER) || owner.equals(GuestAlarms.INFO) || owner.equals(GuestAlarms.PENDING))
       return alarms.invoke(method, self, a);
     if (owner.startsWith(GuestJobs.PREFIX)) return content.jobs.invoke(vm, owner, method, self, a);
@@ -554,6 +586,10 @@ final class AndroidContext {
         return null;
       }
       // No platform tracing service is active on the standalone device.
+      case "Landroid/os/ext/SdkExtensions;.getExtensionVersion(I)I" -> {
+        if ((int) a[0] < 30) throw new Vm.Thrown(new IllegalArgumentException("Invalid extension ID"));
+        return 0; // No Mainline extension modules installed.
+      }
       case "Landroid/os/Trace;.isEnabled()Z", "Landroid/os/Trace;.isTagEnabled(J)Z" -> { return 0; }
       case "Landroid/os/Trace;.beginAsyncSection(Ljava/lang/String;I)V",
            "Landroid/os/Trace;.endAsyncSection(Ljava/lang/String;I)V" -> { return null; }
@@ -674,6 +710,16 @@ final class AndroidContext {
       case PM + ".getServiceInfo(Landroid/content/ComponentName;I)Landroid/content/pm/ServiceInfo;" -> {
         return packageItem("ServiceInfo", a[0], (int) a[1]);
       }
+      case "Landroid/content/pm/PackageInfo;.getLongVersionCode()J" -> { return vm.framework.manifest.longVersionCode(); }
+      case PM + ".getInstallerPackageName(Ljava/lang/String;)Ljava/lang/String;",
+           PM + ".getInstallSourceInfo(Ljava/lang/String;)Landroid/content/pm/InstallSourceInfo;" -> {
+        if (!pkg.equals(a[0])) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
+        return method.startsWith("getInstaller") ? null : instance("Landroid/content/pm/InstallSourceInfo;");
+      }
+      case "Landroid/content/pm/InstallSourceInfo;.getInstallingPackageName()Ljava/lang/String;",
+           "Landroid/content/pm/InstallSourceInfo;.getInitiatingPackageName()Ljava/lang/String;",
+           "Landroid/content/pm/InstallSourceInfo;.getOriginatingPackageName()Ljava/lang/String;" -> { return null; }
+      case "Landroid/content/pm/InstallSourceInfo;.getPackageSource()I" -> { return 0; }
       case PM + ".getPackageInfo(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;" -> {
         if (!pkg.equals(a[0])) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
         return vm.allocate("Landroid/content/pm/PackageInfo;");
@@ -709,11 +755,15 @@ final class AndroidContext {
         var format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, vm.resources.locale());
         return format instanceof java.text.SimpleDateFormat f && f.toPattern().matches(".*[Hk].*") ? 1 : 0;
       }
-      case "Landroid/provider/MediaStore;.canManageMedia(Landroid/content/Context;)Z" -> { return 0; }
-      case "Landroid/os/Environment;.isExternalStorageManager()Z", "Landroid/os/Environment;.isExternalStorageLegacy()Z",
+      case "Landroid/provider/MediaStore;.canManageMedia(Landroid/content/Context;)Z" -> { return permission(MANAGE_MEDIA) == 0 ? 1 : 0; }
+      case "Landroid/os/Environment;.isExternalStorageManager()Z" -> { return permission(MANAGE_FILES) == 0 ? 1 : 0; }
+      case "Landroid/os/Environment;.isExternalStorageLegacy()Z",
            "Landroid/os/Environment;.isExternalStorageRemovable()Z" -> { return 0; }
       case "Landroid/os/Environment;.isExternalStorageEmulated()Z" -> { return 1; }
       case "Landroid/os/Environment;.getExternalStorageState()Ljava/lang/String;" -> { return "mounted"; }
+      case "Landroid/os/Environment;.getExternalStoragePublicDirectory(Ljava/lang/String;)Ljava/io/File;" -> {
+        return vm.storage.file("/storage/emulated/0/" + Objects.requireNonNull(a[0]));
+      }
       case "Landroid/os/Environment;.getExternalStorageDirectory()Ljava/io/File;" -> {
         return vm.storage.file("/storage/emulated/0");
       }

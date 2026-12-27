@@ -338,6 +338,15 @@ final class ArmLibc {
         mem.write(cpu.tls + 96, 4, 2); // ENOENT
         return -1;
       }
+      case "gettimeofday": {
+        long now = System.currentTimeMillis();
+        if (a != 0) {
+          mem.write(a, 8, Math.floorDiv(now, 1000));
+          mem.write(a + 8, 8, Math.floorMod(now, 1000) * 1000L);
+        }
+        if (b != 0) mem.write(b, 8, 0); // obsolete timezone, UTC
+        return 0;
+      }
       case "gettid": return rt.vm.threads.tid();
       case "getuid": case "getgid": case "geteuid": case "getegid": return 10000;
       case "syscall": {
@@ -485,6 +494,11 @@ final class ArmLibc {
         case 22 -> "Invalid argument";
         default -> "Guest I/O error";
       });
+      // Android LP64 has identical stat layouts.
+      case "stat64": return files.call("stat", cpu);
+      case "lstat": case "lstat64": case "readlink": case "__readlink_chk": case "readlinkat": return files.call(name, cpu);
+      case "fstat64": return files.call("fstat", cpu);
+      case "fstatat": case "fstatat64": case "__open_2": case "open":
       case "fstat": case "stat": case "__openat_2": case "openat": case "mkdirat": case "faccessat":
       case "dup": case "opendir": case "fdopendir": case "readdir": case "rewinddir": case "closedir":
       case "fopen": case "fread": case "fclose": return files.call(name, cpu);
@@ -622,8 +636,36 @@ final class ArmLibc {
         state.dlerror = 0;
         return error;
       }
-      case "sqrt": cpu.v[0] = Double.doubleToRawLongBits(Math.sqrt(Double.longBitsToDouble(cpu.v[0]))); return 0;
-      case "sqrtf": cpu.v[0] = Float.floatToRawIntBits((float)Math.sqrt(Float.intBitsToFloat((int)cpu.v[0]))); return 0;
+      case "sqrt": case "sqrtf": case "pow": case "powf": case "exp": case "expf":
+      case "exp2": case "exp2f": case "log": case "logf": case "log2": case "log2f":
+      case "fmod": case "fmodf": case "atan2": case "atan2f": case "cos": case "cosf":
+      case "sin": case "sinf": case "tan": case "tanf": case "acos": case "acosf":
+      case "asin": case "asinf": case "atan": case "atanf": case "round": case "roundf": {
+        boolean single = name.endsWith("f");
+        double left = single ? Float.intBitsToFloat((int) cpu.v[0]) : Double.longBitsToDouble(cpu.v[0]);
+        double right = single ? Float.intBitsToFloat((int) cpu.v[1]) : Double.longBitsToDouble(cpu.v[1]);
+        double value = switch (single ? name.substring(0, name.length() - 1) : name) {
+          case "sqrt" -> Math.sqrt(left);
+          case "pow" -> Math.pow(left, right);
+          case "exp" -> Math.exp(left);
+          case "exp2" -> Math.pow(2, left);
+          case "log" -> Math.log(left);
+          case "log2" -> Math.log(left) / Math.log(2);
+          case "fmod" -> left % right;
+          case "atan2" -> Math.atan2(left, right);
+          case "cos" -> Math.cos(left);
+          case "sin" -> Math.sin(left);
+          case "tan" -> Math.tan(left);
+          case "acos" -> Math.acos(left);
+          case "asin" -> Math.asin(left);
+          case "atan" -> Math.atan(left);
+          case "round" -> Math.copySign(Math.floor(Math.abs(left) + 0.5), left);
+          default -> throw new AssertionError(name);
+        };
+        cpu.v[0] = single ? Integer.toUnsignedLong(Float.floatToRawIntBits((float) value)) : Double.doubleToRawLongBits(value);
+        cpu.hi[0] = 0;
+        return 0;
+      }
       default: throw new UnsupportedOperationException("ARM64 unsupported import " + name);
     }
   }

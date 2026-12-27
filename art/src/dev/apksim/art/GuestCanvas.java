@@ -233,6 +233,12 @@ final class GuestCanvas implements AutoCloseable {
     }
     if (owner.equals("Landroid/graphics/Bitmap;")) {
       switch (method) {
+        case "recycle()V" -> {
+          if (self.data instanceof BufferedImage image) image.flush();
+          self.data = null;
+          return null;
+        }
+        case "isRecycled()Z" -> { return self.data == null ? 1 : 0; }
         case "getWidth()I" -> { return ((BufferedImage) self.data).getWidth(); }
         case "getHeight()I" -> { return ((BufferedImage) self.data).getHeight(); }
         case "createBitmap(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" -> {
@@ -362,6 +368,8 @@ final class GuestCanvas implements AutoCloseable {
         AffineTransform t = (AffineTransform) self.data;
         // Android's pre operations multiply on the right, like Java2D's concatenate.
         switch (method) {
+          case "<init>(Landroid/graphics/Matrix;)V" -> self.data = a[0] == null
+              ? new AffineTransform() : new AffineTransform((AffineTransform) data(a[0]));
           case "reset()V" -> t.setToIdentity();
           case "setTranslate(FF)V" -> t.setToTranslation(f(a[0]), f(a[1]));
           case "preRotate(F)Z" -> { t.rotate(Math.toRadians(f(a[0]))); return 1; }
@@ -434,14 +442,29 @@ final class GuestCanvas implements AutoCloseable {
         switch (method) {
           case "<init>()V" -> self.data = new Path2D.Float();
           case "addRoundRect(FFFFFFLandroid/graphics/Path$Direction;)V" -> path.append(rounded(a), false);
+          case "arcTo(Landroid/graphics/RectF;FFZ)V", "arcTo(Landroid/graphics/RectF;FF)V",
+               "addArc(Landroid/graphics/RectF;FF)V" -> {
+            var arc = new Arc2D.Double(bounds((Obj) a[0]), -f(a[1]), -f(a[2]), Arc2D.OPEN);
+            path.append(arc, method.startsWith("arcTo") && (a.length == 3 || (int) a[3] == 0));
+          }
           case "moveTo(FF)V" -> path.moveTo(f(a[0]), f(a[1]));
-          case "lineTo(FF)V" -> path.lineTo(f(a[0]), f(a[1]));
-          case "close()V" -> path.closePath();
+          case "lineTo(FF)V" -> {
+            if (path.getCurrentPoint() == null) path.moveTo(0, 0);
+            path.lineTo(f(a[0]), f(a[1]));
+          }
+          case "close()V" -> { if (path.getCurrentPoint() != null) path.closePath(); }
           case "reset()V", "rewind()V" -> path.reset();
           case "isEmpty()Z" -> { return path.getCurrentPoint() == null ? 1 : 0; }
           case "addRect(Landroid/graphics/RectF;Landroid/graphics/Path$Direction;)V" ->
               path.append(bounds((Obj) a[0]), false);
           case "transform(Landroid/graphics/Matrix;)V" -> path.transform((AffineTransform) data(a[0]));
+          case "op(Landroid/graphics/Path;Landroid/graphics/Path;Landroid/graphics/Path$Op;)Z" -> {
+            Area area = new Area((Path2D) data(a[0]));
+            combine(area, new Area((Path2D) data(a[1])), a[2]);
+            path.reset();
+            path.append(area, false);
+            return 1;
+          }
           case "op(Landroid/graphics/Path;Landroid/graphics/Path$Op;)Z" -> {
             Area area = new Area(path);
             combine(area, new Area((Path2D) data(a[0])), a[1]);
@@ -492,6 +515,9 @@ final class GuestCanvas implements AutoCloseable {
   private Object canvas(String method, Object[] a) {
     if (g == null) throw new Vm.Thrown(new IllegalStateException("canvas no longer available"));
     switch (method) {
+      case "drawBitmap(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V" -> {
+        g.drawImage((BufferedImage) data(a[0]), AffineTransform.getTranslateInstance(f(a[1]), f(a[2])), null);
+      }
       case "getWidth()I" -> { return width; }
       case "getHeight()I" -> { return height; }
       case "isHardwareAccelerated()Z" -> { return 0; }
@@ -502,6 +528,15 @@ final class GuestCanvas implements AutoCloseable {
       }
       case "restore()V" -> restore();
       case "translate(FF)V" -> g.translate(f(a[0]), f(a[1]));
+      case "concat(Landroid/graphics/Matrix;)V" -> {
+        if (a[0] != null) g.transform((AffineTransform) data(a[0]));
+      }
+      case "clipPath(Landroid/graphics/Path;Landroid/graphics/Region$Op;)Z" -> {
+        Area clip = new Area(g.getClip() == null ? new Rectangle(0, 0, width, height) : g.getClip());
+        combine(clip, new Area((Shape) data(a[0])), a[1]);
+        g.setClip(clip);
+        return clip.isEmpty() ? 0 : 1;
+      }
       case "scale(FF)V" -> g.scale(f(a[0]), f(a[1]));
       case "rotate(F)V" -> g.rotate(Math.toRadians(f(a[0])));
       case "clipRect(IIII)Z" -> {

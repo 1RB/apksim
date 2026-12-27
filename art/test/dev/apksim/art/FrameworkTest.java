@@ -254,6 +254,18 @@ public final class FrameworkTest {
         || !"b.png".equals(vm.call(cursor, "getString", "(I)Ljava/lang/String;", 0)))
       throw new AssertionError("wrong guest media rows");
     vm.call(cursor, "close", "()V");
+
+    f.manifest.startTag("uses-permission", java.util.Map.of("android:name", AndroidContext.MANAGE_MEDIA));
+    Object intent = vm.construct(Extras.INTENT);
+    vm.call(intent, "setAction", "(Ljava/lang/String;)" + Extras.INTENT, "android.settings.REQUEST_MANAGE_MEDIA");
+    vm.call(intent, "setData", "(" + Extras.URI_TYPE + ")" + Extras.INTENT,
+        Extras.uri(java.net.URI.create("package:" + f.context.pkg)));
+    vm.call(activity, "startActivityForResult", "(" + Extras.INTENT + "I)V", intent, 3);
+    expect(f.command("nodes"), "Allow media management?");
+    expect(f.command("tap-text Allow"), "tapped");
+    if ((int) vm.callStatic("Landroid/provider/MediaStore;", "canManageMedia", "(Landroid/content/Context;)Z", activity) != 1
+        || f.context.permission(AndroidContext.MANAGE_FILES) == 0)
+      throw new AssertionError("special media access scope");
     vm.threads.close();
   }
 

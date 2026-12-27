@@ -8,6 +8,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Bionic directory descriptors and read-only streams backed by this VM's private GuestFiles. */
 final class ArmFiles {
+  // Guest process metadata only. Never inspect the host JVM's /proc entries.
+  private static final byte[] EXECUTABLE = "/system/bin/app_process64".getBytes(StandardCharsets.UTF_8);
   private final ArmRuntime rt;
   private final ArmMemory mem;
   private final Map<Long, Vm.Obj> inputs = new ConcurrentHashMap<>();
@@ -29,8 +31,41 @@ final class ArmFiles {
     long[] x = cpu.x;
     long a = x[0], b = x[1], c = x[2];
     switch (name) {
-      case "fstat": case "stat": {
-        String path = name.equals("stat") ? mem.string(a, 1024) : dirFds.get((int) a);
+      case "readlink": case "__readlink_chk": case "readlinkat": {
+        if (name.equals("readlinkat")) { a = b; b = c; c = x[3]; }
+        if (name.equals("__readlink_chk") && Long.compareUnsigned(c, x[3]) > 0)
+          throw new IllegalArgumentException("ARM64 readlink exceeds buffer");
+        if (c <= 0) { mem.write(cpu.tls + 96, 4, 22); return -1; }
+        String path = mem.string(a, 1024);
+        if (!path.equals("/proc/self/exe")) {
+          boolean exists = (int) rt.vm.call(rt.vm.storage.file(path), "exists", "()Z") != 0;
+          mem.write(cpu.tls + 96, 4, exists ? 22 : 2);
+          return -1;
+        }
+        int n = (int) Math.min(c, EXECUTABLE.length);
+        mem.put(b, Arrays.copyOf(EXECUTABLE, n)); // readlink does not include NUL
+        return n;
+      }
+      case "lstat": case "lstat64": case "fstatat": case "fstatat64": case "fstat": case "stat": {
+        String path;
+        if (name.startsWith("fstatat")) {
+          path = mem.string(b, 1024);
+          if (!path.startsWith("/") && (int) a != -100) {
+            String dir = dirFds.get((int) a);
+            if (dir == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
+            path = dir + "/" + path;
+          }
+          b = c;
+        } else path = name.equals("fstat") ? dirFds.get((int) a) : mem.string(a, 1024);
+        if ("/proc/self/exe".equals(path) && (name.startsWith("lstat") ||
+            name.startsWith("fstatat") && (x[3] & 0x100) != 0)) {
+          mem.put(b, new byte[128]);
+          mem.write(b + 8, 8, Integer.toUnsignedLong(path.hashCode()));
+          mem.write(b + 16, 4, 0120777);
+          mem.write(b + 20, 4, 1);
+          mem.write(b + 48, 8, EXECUTABLE.length);
+          return 0;
+        }
         if (path == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
         Vm.Obj file = rt.vm.storage.file(path);
         if ((int) rt.vm.call(file, "exists", "()Z") == 0) { mem.write(cpu.tls + 96, 4, 2); return -1; }
@@ -50,7 +85,8 @@ final class ArmFiles {
         mem.write(b + 96, 8, (mtime % 1000) * 1_000_000);
         return 0;
       }
-      case "__openat_2": case "openat": case "mkdirat": case "faccessat": {
+      case "__open_2": case "open": case "__openat_2": case "openat": case "mkdirat": case "faccessat": {
+        if (name.equals("open") || name.equals("__open_2")) { c = b; b = a; a = -100; }
         String path = mem.string(b, 1024);
         if (!path.startsWith("/") && (int) a != -100) {
           String dir = dirFds.get((int) a);

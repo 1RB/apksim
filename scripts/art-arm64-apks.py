@@ -66,7 +66,8 @@ def main():
             paths[name] = path
         tests = Path("art/test/dev/apksim/art")
         subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", jar, "-d", tmp,
-                        tests / "ArmApkTest.java", tests / "ArmElfTest.java", tests / "ReleaseViewsTest.java"], check=True)
+                        tests / "ArmApkTest.java", tests / "ArmElfTest.java", tests / "ReleaseViewsTest.java",
+                        tests / "ReleaseInteractionTest.java"], check=True)
         base = [java, "@art/jvm.options", "-Djava.awt.headless=true"]
         probe = [*base, "-cp", os.pathsep.join([str(jar), tmp])]
         subprocess.run([*probe, "dev.apksim.art.ArmElfTest", *paths.values()], check=True, timeout=120)
@@ -108,6 +109,10 @@ def main():
                     print(label, "exit", result.returncode, *(errors[-1:] or lines[-2:]), flush=True)
                     if result.returncode not in (2, 10):
                         unexpected.append(label)
+            if name in ("Gallery", "Clock") and passed and args.require_start:
+                interaction = subprocess.run([*probe, "dev.apksim.art.ReleaseInteractionTest", path], timeout=120)
+                if interaction.returncode:
+                    unexpected.append(name + " interaction")
             if passed < args.launch_rounds:
                 blocked.append(name)
             print(name, f"first frames {passed}/{args.launch_rounds}", flush=True)

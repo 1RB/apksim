@@ -21,6 +21,16 @@ public final class StartupApiTest {
     String pkg = apk.manifest().packageName();
     Vm vm = new Vm(apk.files(), pkg);
     vm.framework.manifest = apk.manifest();
+    Object notifications = vm.call(vm.allocate("Landroid/content/Context;"), "getSystemService",
+        "(Ljava/lang/String;)Ljava/lang/Object;", "notification");
+    expect(0, vm.call(notifications, "areNotificationsEnabled", "()Z"));
+    Object channel = vm.allocate(GuestNotifications.CHANNEL);
+    vm.call(channel, "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;I)V", "timer", "Timer", 3);
+    vm.call(notifications, "createNotificationChannel", "(" + GuestNotifications.CHANNEL + ")V", channel);
+    String read = "(Ljava/lang/String;)" + GuestNotifications.CHANNEL;
+    expect(channel, vm.call(notifications, "getNotificationChannel", read, "timer"));
+    vm.call(notifications, "deleteNotificationChannel", "(Ljava/lang/String;)V", "timer");
+    expect(null, vm.call(notifications, "getNotificationChannel", read, "timer"));
     Object pm = vm.allocate("Landroid/content/pm/PackageManager;");
     Object alias = vm.allocate("Landroid/content/ComponentName;");
     String ctor = "(Ljava/lang/String;Ljava/lang/String;)V";
@@ -129,6 +139,15 @@ public final class StartupApiTest {
     expect(true, detail.contains("IllegalArgumentException: startup failure"));
 
     Object context = vm.allocate("Landroid/content/Context;");
+    Object prefs = vm.call(context, "getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", "sample", 0);
+    String editor = "Landroid/content/SharedPreferences$Editor;";
+    Object changes = vm.call(prefs, "edit", "()" + editor);
+    vm.call(changes, "putBoolean", "(Ljava/lang/String;Z)" + editor, "flag", 1);
+    vm.call(changes, "apply", "()V");
+    java.util.Map<?, ?> snapshot = (java.util.Map<?, ?>) vm.call(prefs, "getAll", "()Ljava/util/Map;");
+    expect(Boolean.TRUE, snapshot.get("flag"));
+    snapshot.clear();
+    expect(1, vm.call(prefs, "getBoolean", "(Ljava/lang/String;Z)Z", "flag", 0));
     Object local = vm.call(context, "createPackageContext", "(Ljava/lang/String;I)Landroid/content/Context;", "fixture", 0);
     expect("fixture", vm.call(local, "getPackageName", "()Ljava/lang/String;"));
     Object manager = vm.call(local, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "activity");
@@ -141,6 +160,17 @@ public final class StartupApiTest {
     expect(null, vm.call(intent, "getSerializableExtra", read, "args"));
     vm.call(intent, "putExtra", "(Ljava/lang/String;Ljava/io/Serializable;)Landroid/content/Intent;", "args", "mode");
     expect("mode", vm.call(intent, "getSerializableExtra", read, "args"));
+
+    java.nio.ByteBuffer message = java.nio.ByteBuffer.allocateDirect(16);
+    expect(message, Core.invoke(vm, "Ljava/nio/ByteBuffer;", "limit", "(I)Ljava/nio/Buffer;",
+        new String[] {"I"}, message, new Object[] {4}));
+    expect(4, message.limit());
+    Vm.Obj stream = new Vm.Obj("Lfixture/ExposedBytes;");
+    Core.invoke(vm, "Ljava/io/ByteArrayOutputStream;", "<init>", "()V", new String[0], stream, new Object[0]);
+    Core.invoke(vm, "Ljava/io/ByteArrayOutputStream;", "write", "(I)V", new String[] {"I"}, stream, new Object[] {7});
+    Core.ByteStream bytes = (Core.ByteStream) stream.data;
+    expect(1, bytes.size());
+    expect((byte) 7, bytes.buffer()[0]);
 
     Object text = vm.construct(GuestText.BUILDER);
     vm.call(text, "append", "(Ljava/lang/CharSequence;)" + GuestText.BUILDER, "hello");
@@ -165,6 +195,15 @@ public final class StartupApiTest {
     vm.call(tags, "put", "(Ljava/lang/Object;)" + AndroidJson.ARRAY, "a\nb");
     vm.call(json, "put", "(Ljava/lang/String;Ljava/lang/Object;)" + AndroidJson.OBJECT, "tags", tags);
     expect("{\"enabled\":true,\"tags\":[\"a\\nb\"]}", vm.call(json, "toString", "()Ljava/lang/String;"));
+    Vm.Obj parser = vm.allocate(AndroidJson.TOKENER);
+    vm.call(parser, "<init>", "(Ljava/lang/String;)V", "{\"args\":[12,true,\"a\\nb\",null]}");
+    expect(1, vm.call(parser, "more", "()Z"));
+    Object parsed = vm.call(parser, "nextValue", "()Ljava/lang/Object;");
+    expect(0, vm.call(parser, "more", "()Z"));
+    Object values = vm.call(parsed, "getJSONArray", "(Ljava/lang/String;)" + AndroidJson.ARRAY, "args");
+    expect(12, vm.call(values, "getInt", "(I)I", 0));
+    expect("a\nb", vm.call(values, "getString", "(I)Ljava/lang/String;", 2));
+    expect(AndroidJson.NULL, vm.call(values, "get", "(I)Ljava/lang/Object;", 3));
     Object wm = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "window");
     Object metrics = vm.call(wm, "getCurrentWindowMetrics", "()Landroid/view/WindowMetrics;");
     Object bounds = vm.call(metrics, "getBounds", "()Landroid/graphics/Rect;");

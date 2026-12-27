@@ -316,6 +316,7 @@ final class Database implements AutoCloseable {
         case "getCount": return count;
         case "getPosition": return position;
         case "getColumnNames": return table.names.clone();
+        case "getColumnName": return table.names[(int) a[0]];
         case "getColumnCount": return table.names.length;
         case "getColumnIndex": case "getColumnIndexOrThrow":
           for (int i = 0; i < table.names.length; i++) if (table.names[i].equalsIgnoreCase((String) a[0])) return i;
