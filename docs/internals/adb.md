@@ -310,7 +310,7 @@ the AVD could neither start nor be uninstalled. An AVD is apksim's only when `NA
 and `apksim-app-data` (`kept`) under a private temporary folder beside `NAME.avd`, then renames the folder into
 place in one step. A retry either starts over or finds both files. `install` writes `NAME.ini` last, so Studio
 only lists the AVD once it has its shim. `--device` must be a
-name `Device.java` or `Fold.java` knows (`scripts/check-avd.sh` compares the lists) or a size, since the launcher's
+name `DeviceProfile.java` or `Fold.java` knows (`scripts/check-avd.sh` compares the lists) or a size, since the launcher's
 own error would not reach Studio as a `FATAL` line.
 
 **Registration lock.** Before looking up a name, `install` (including repair) and `uninstall` (also `remove`)
