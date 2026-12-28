@@ -127,9 +127,7 @@ def run(tmp, launcher, apk, cycles=0, warmup=False):
         check(proc.wait(20) == 0, log.read_text(errors="replace")[-2000:])
         return rss
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        art_jdk.stop_launcher(proc)
 
 
 def main():

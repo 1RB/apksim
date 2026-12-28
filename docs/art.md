@@ -325,7 +325,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 
 `stats` includes `frames`, `heapUsedMb`, `footprintMb`, `cpuMs`, `pid`, `engine=art`, loaded DEX classes and
 executed instructions. Heap and footprint are in MiB. The footprint covers the Java process, including native
-graphics allocations. It uses Linux RSS, macOS physical footprint or the Windows working set. An unavailable
+graphics allocations. It uses Linux RSS, macOS physical footprint or the Windows working set. On Windows,
+if PowerShell cannot report the working set, ART asks `tasklist` for the same process. An unavailable
 reading is -1. A separate shell used to start the process is outside this figure.
 `frames` grows by at most 60 a second, the rate of the display, however often an app asks to be redrawn. It stands
 still on an unchanged screen. A control command that changes something draws at once.

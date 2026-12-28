@@ -1600,6 +1600,10 @@ with Gradle's default, and the build hung until the job's time was up.
 
 ## Cross-engine checks
 
+If an ART control check fails under PowerShell on Windows, `art_jdk.stop_launcher` stops the test
+wrapper's process tree by PID. Stopping only the wrapper leaves its Java process holding the log open
+and a temporary-directory cleanup error can hide the failed assertion.
+
 The `mac-native` job builds ART and runs `python3 scripts/art-check.py` against the checkout and the
 same sample APKs as the Linux suite. On pull requests, `art_re` in scripts/ci-changes.sh selects this job
 and release.yml's package check for changes to the engine, its shared Java sources, options and resources

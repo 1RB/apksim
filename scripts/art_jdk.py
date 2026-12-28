@@ -64,6 +64,23 @@ def computes_natively(apk):
         return False
 
 
+def stop_launcher(proc):
+    """Clean up our launch after a failed check. PowerShell's JVM inherits the open log."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt" and "-File" in proc.args:
+        # Terminating just the wrapper leaves Java running and locks the temporary directory.
+        taskkill = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
+        try:
+            subprocess.run([taskkill, "/PID", str(proc.pid), "/T", "/F"], timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait(15)
+
+
 def windows_launcher(native=False, apk=None):
     # Own the JVM directly so a timeout cannot leave a PowerShell child running.
     options = ["art/jvm.options"] + (["art/jvm-native.options"] if native else [])

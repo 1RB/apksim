@@ -214,7 +214,10 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   during startup can keep a whole recreated screen resident while a timer fires every frame.
   IdleTrimTest covers a burst after a 200 ms pause, the steady animation rate and the cooldown.
   One such app kept 80 MB for 31 MB of live objects, another 162 MB for 100. `Scratch.clear` is needed because a soft reference used since the last
-  collection survives the next. `Stats` follows the units of `Host`. See scripts-docs-ci.md for headless checks and measurements.
+  collection survives the next. `Stats` follows the units of `Host`. On Windows, if the PowerShell working-set
+  query times out or returns no usable value, it reads the same PID's working set in KiB from
+  `tasklist /FO CSV`. `StatsTest` checks localized separators, units and PID matching. See scripts-docs-ci.md
+  for headless checks and measurements.
 
 ### Other engines (`--engine droidsim`)
 docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole launch to

@@ -34,10 +34,18 @@ final class Stats {
           }
         }
       } else if (os.startsWith("Windows")) {
-        Path shell = Path.of(System.getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-        String bytes = query(shell.toString(), "-NoProfile", "-NonInteractive", "-Command",
-            "[System.Diagnostics.Process]::GetProcessById(" + pid + ").WorkingSet64");
-        return Long.parseLong(bytes.trim()) >> 20;
+        Path system = Path.of(System.getenv("SystemRoot"), "System32");
+        Path shell = system.resolve("WindowsPowerShell/v1.0/powershell.exe");
+        try {
+          String bytes = query(shell.toString(), "-NoProfile", "-NonInteractive", "-Command",
+              "[System.Diagnostics.Process]::GetProcessById(" + pid + ").WorkingSet64");
+          long size = Long.parseLong(bytes.trim()) >> 20;
+          if (size > 0) return size;
+        } catch (IOException | NumberFormatException ignored) {
+          // Cold PowerShell startup can exceed the helper deadline. Ask Windows directly below.
+        }
+        return tasklistMb(query(system.resolve("tasklist.exe").toString(),
+            "/FI", "PID eq " + pid, "/FO", "CSV", "/NH"), pid);
       } else if (os.equals("Mac OS X")) {
         String output = query("/usr/bin/footprint", Long.toString(pid));
         var m = Pattern.compile("Footprint: ([\\d.]+) (KB|MB|GB)").matcher(output);
@@ -58,11 +66,28 @@ final class Stats {
     return -1;
   }
 
+  // tasklist's last CSV field is the working set in KiB, with localized separators and unit.
+  static long tasklistMb(String output, long pid) {
+    for (String row : output.lines().toList()) {
+      String[] fields = row.split("\",\"", -1);
+      if (fields.length != 5 || !fields[1].equals(Long.toString(pid))) continue;
+      String digits = fields[4].replaceAll("[^0-9]", "");
+      try {
+        long size = Long.parseLong(digits) >> 10;
+        if (size > 0) return size;
+      } catch (NumberFormatException ignored) {
+        // No reading for this process.
+      }
+    }
+    return -1;
+  }
+
   private static String query(String... command) throws IOException, InterruptedException {
     Process p = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
     // Drain while it runs (footprint can write more than a pipe holds). Bound a stuck helper.
     p.onExit().orTimeout(3, TimeUnit.SECONDS).exceptionally(e -> p.destroyForcibly());
     try (var stream = p.getInputStream()) {
+      p.getOutputStream().close(); // No console input for the helper.
       String out = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
       return p.waitFor() == 0 ? out : "";
     } finally {

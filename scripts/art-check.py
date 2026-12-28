@@ -48,7 +48,7 @@ def test_jar(tmp):
     sources = list((ROOT / "art/test").rglob("*.java"))
     subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", JAR, "-d", tmp, *sources], check=True)
     tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "VmTest", "FrameworkTest", "GuestFilesTest", "ResourcesTest", "ThreadTest", "GraphicsTest", "TextTest"]
-    tests += ["RegionTest", "IdleTrimTest", "ClassArchiveTest"]
+    tests += ["RegionTest", "IdleTrimTest", "ClassArchiveTest", "StatsTest"]
     tests.append("FontsTest")
     tests.append("HostCodeTest")
     tests += ["AdbTest", "DataSlotTest", "GuestDexTest", "NativeActivityTest", "InstrumentationTest"]
@@ -246,9 +246,7 @@ def launch(command, apk, tmp, *, idle=0, cycles=0, home=False):
         check(p.wait(15) == 0, log.read_text(errors="replace"))
         return int(frame[1]), int(fields["footprintMb"]), int(fields["heapUsedMb"])
     finally:
-        if p.poll() is None:
-            p.terminate()
-            p.wait(15)
+        art_jdk.stop_launcher(p)
 
 
 def facts(cmd):
@@ -510,8 +508,7 @@ def view_drag(cmd):
         check(p.wait(15) == 0, text()[-2000:])
         print("view-fixture drags text to a view and into a field")
     finally:
-        if p.poll() is None:
-            p.kill()
+        art_jdk.stop_launcher(p)
         log.close()
 
 
