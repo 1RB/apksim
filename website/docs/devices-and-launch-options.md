@@ -87,8 +87,11 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     does what a tap on it does, `complication refresh` asks again, and so does the app's own request for an update. Start with `--no-activity` to test it alone.
 - **Watch faces** written with `androidx.wear.watchface` (from a source checkout, after `scripts/build-tile-host.sh`): `watchface list` names the
     app's faces and `watchface show COMPONENT` draws one. Taps, screenshots and `ambient on|off` work on it. `watchface` says whether it is
-    shown and what is in each complication slot, `watchface set SLOT SOURCE` puts one of the app's own complications there, and
-    `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. Faces in the Watch Face Format, which have no code, are not drawn yet.
+    shown and what is in each complication slot, `watchface set SLOT SOURCE` puts one of the app's own complications there, or one of the watch's
+    (`battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`), and
+    `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. A face in the Watch Face
+    Format, which has no code, is drawn by a runtime app for that format, which apksim does not have: launch one that you may use with
+    `--device watch --no-activity`, and `watchface show FACE.apk`.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for

@@ -33,6 +33,9 @@ import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import androidx.wear.watchface.style.CurrentUserStyleRepository
 import androidx.wear.watchface.style.UserStyleSchema
 import androidx.wear.watchface.style.UserStyleSetting
+import androidx.wear.watchface.style.UserStyleSetting.ComplicationSlotsUserStyleSetting
+import androidx.wear.watchface.style.UserStyleSetting.ComplicationSlotsUserStyleSetting.ComplicationSlotOverlay
+import androidx.wear.watchface.style.UserStyleSetting.ComplicationSlotsUserStyleSetting.ComplicationSlotsOption
 import androidx.wear.watchface.style.UserStyleSetting.ListUserStyleSetting
 import androidx.wear.watchface.style.WatchFaceLayer
 import java.time.Instant
@@ -52,13 +55,22 @@ class PlainFace : WatchFaceService() {
   private val green = option("green")
   private val color = ListUserStyleSetting(UserStyleSetting.Id("color"), "Color", "Of the time", null, listOf(red, green), WatchFaceLayer.ALL_WATCH_FACE_LAYERS)
 
+  private val slots = ComplicationSlotsUserStyleSetting(
+    UserStyleSetting.Id("slots"), "Slots", "Which of the two at the bottom is on", null,
+    listOf(slots("unread"), slots("count", ComplicationSlotOverlay(102, false), ComplicationSlotOverlay(103, true))),
+    listOf(WatchFaceLayer.COMPLICATIONS))
+
+  private fun slots(id: String, vararg overlays: ComplicationSlotOverlay) =
+    ComplicationSlotsOption(UserStyleSetting.Option.Id(id), id, id, null, overlays.toList())
+
   private fun option(id: String) = ListUserStyleSetting.ListOption(UserStyleSetting.Option.Id(id), id, id, null)
 
-  override fun createUserStyleSchema() = UserStyleSchema(listOf(color))
+  override fun createUserStyleSchema() = UserStyleSchema(listOf(color, slots))
 
   override fun createComplicationSlotsManager(currentUserStyleRepository: CurrentUserStyleRepository): ComplicationSlotsManager {
     val factory = CanvasComplicationFactory { _, _ -> TextComplication() }
     val none = DefaultComplicationDataSourcePolicy(SystemDataSources.NO_DATA_SOURCE, ComplicationType.SHORT_TEXT)
+    val unread = DefaultComplicationDataSourcePolicy(SystemDataSources.DATA_SOURCE_UNREAD_NOTIFICATION_COUNT)  // as older faces have it, with no type
     val own = DefaultComplicationDataSourcePolicy(
       ComponentName(this, CountComplication::class.java), ComplicationType.SHORT_TEXT,
       SystemDataSources.NO_DATA_SOURCE, ComplicationType.SHORT_TEXT)
@@ -67,6 +79,10 @@ class PlainFace : WatchFaceService() {
         ComplicationSlotBounds(RectF(0.2f, 0.65f, 0.45f, 0.85f))).build(),
       ComplicationSlot.createRoundRectComplicationSlotBuilder(101, factory, listOf(ComplicationType.LONG_TEXT, ComplicationType.SHORT_TEXT),
         none, ComplicationSlotBounds(RectF(0.55f, 0.65f, 0.8f, 0.85f))).build(),
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(102, factory, listOf(ComplicationType.SHORT_TEXT), unread,
+        ComplicationSlotBounds(RectF(0.4f, 0.87f, 0.6f, 0.97f))).build(),
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(103, factory, listOf(ComplicationType.SHORT_TEXT), own,
+        ComplicationSlotBounds(RectF(0.4f, 0.87f, 0.6f, 0.97f))).setEnabled(false).build(),
     ), currentUserStyleRepository)
   }
 
