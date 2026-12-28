@@ -1557,6 +1557,20 @@ final class AppClasses {
     throw NOT_FOUND;
   }
 
+  /** The file of this APK (the base, or a split) that has the Java resource {@code path}, or null. */
+  private Path holderOf(String path) {
+    try {
+      if (zipFile().getEntry(path) != null) return apkPath;
+      if (apks.size() > 1) {
+        List<ZipFile> splits = splitZips();
+        for (int i = 0; i < splits.size(); i++) if (splits.get(i).getEntry(path) != null) return apks.get(i + 1);
+      }
+    } catch (IOException e) {
+      // as if it had none: the connection says so
+    }
+    return null;
+  }
+
   private static final FileNotFoundException NOT_FOUND = new FileNotFoundException() {
     @Override
     public synchronized Throwable fillInStackTrace() {
@@ -1639,6 +1653,17 @@ final class AppClasses {
   private static AppClasses install(Path apk, String rootPath, AppClasses target, String hintName, boolean async) throws Exception {
     AppClasses classes = new AppClasses(apk, rootPath, target, hintName, async);
     URLStreamHandler handler = new URLStreamHandler() {
+      // A Java resource's getPath() has a device's form, file:/path/base.apk!/a/b.txt: code that reads its own APK's
+      // path out of it looks for the "!". The protocol stays apksim: (URL lets a handler change all but that). Classes keep the short one: a device has none to ask for, the JVM many.
+      @Override
+      protected void parseURL(URL u, String spec, int start, int limit) {
+        String name = spec.substring(start, limit);
+        // (From another resource's address, not the root's, a name is relative to that one, which super does.)
+        Path in = !rootPath.equals(u.getPath()) || name.startsWith("/") || name.endsWith(".class") ? null : classes.holderOf(MappedClassPath.decodePercent(name));
+        if (in == null) super.parseURL(u, spec, start, limit);
+        else setURL(u, u.getProtocol(), "", -1, null, null, in.toUri().toASCIIString().replaceFirst("^file:///", "file:/").replace("!", "%21") + "!/" + name, null, null);
+      }
+
       @Override
       protected URLConnection openConnection(URL u) {
         return new URLConnection(u) {
@@ -1646,7 +1671,11 @@ final class AppClasses {
 
           @Override
           public void connect() throws IOException {
-            if (in == null) in = classes.open(MappedClassPath.decodePercent(u.getPath()));
+            if (in != null) return;
+            String path = u.getPath();
+            // Not by the protocol: setURL cannot change it, so the address stays apksim: with a jar one's path.
+            if (path.startsWith("file:")) path = path.substring(path.indexOf("!/") + 2);
+            in = classes.open(MappedClassPath.decodePercent(path));
           }
 
           @Override
