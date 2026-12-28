@@ -177,7 +177,7 @@ def on_terminal(home, answer):
 
 def check_option(home):
     code, out = launch("--engine", "vmware", APK, env=home.env)
-    check("--engine takes two names", code == 2 and "--engine takes apksim or droidsim" in out, out)
+    check("--engine takes three names", code == 2 and "--engine takes apksim, art or droidsim" in out, out)
     code, out = launch("--engine", "apksim", "--nonesuch", APK, env=home.env)
     check("--engine apksim is the launch there always was", code == 2 and "unknown option --nonesuch" in out, out)
     # --profile-hot alone is refused just after the launcher's hand-over to the engine: no JVM starts here.

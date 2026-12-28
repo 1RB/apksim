@@ -294,6 +294,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Running instances only (seeded in `Host` after `SlotDevice.take`). The test app's `apksim://slot` shows
   `/sys/devices/apksim-test/state` ("sysfs: 1") with a Reread button.
 
+## Data slots in the standalone DEX interpreter
+
+`--engine art --data-slots NAME` takes the first unlocked `NAME-N` starting at zero. `DataSlot`
+keeps a file lock through the run and writes an independent image under
+`STATE/cache/art-data/pkg-PACKAGE/NAME-N.bin`. Guest paths remain keys in `GuestFiles`.
+Only app data and shared storage go into the image, under the existing entry, path and byte
+limits. Slot directories, lock files and images reject links. On orderly exit guest workers
+stop, SQLite connections close (rolling back open transactions and checkpointing the WAL),
+and the engine streams the files to a temporary image with a checksum. It replaces the old
+one atomically before removing temporary SQLite files. A corrupt image fails startup.
+`--fresh` clears only the acquired slot. An abrupt stop loses changes since the last image.
+
+Without a slot the VM still starts empty. Both modes accept `--data-file` and `--sdcard-file`
+before application attach, with the shared seed validators and limits. Slots and preference
+seeds enable `PreferenceFiles`, which reads and writes Android XML in guest `shared_prefs`
+(up to 16 MiB per file). Instrumentation uses its own isolated guests. Install times, device
+settings and the default runtime's data directories remain separate. `DataSlotTest` covers
+real SQLite, seeded and edited preferences, a spilled file, mode bits, shared storage,
+concurrent slots, fresh, corrupt images and refusal of linked images and locks.
+
 ## System state an app reads
 Values every device has and Robolectric leaves at zero, null or an exception, found by the device-difference probe (docs/conformance.md).
 Each is a lazy shadow (`SimRunner.BASE_SHADOWS`) that works the answer out in the call, so a launch pays nothing for one nobody asks; what a test sets
