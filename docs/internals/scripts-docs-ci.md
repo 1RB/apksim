@@ -415,7 +415,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gles.sh` (`apksim gles`: ANGLE from Google, native.md "Native EGL"), `gles-pin.py URL` (by hand: the lines it pins an emulator package with), `gles-check.py` (quick checks: the installer against a server of its own, the licence question in a terminal, damaged and refused
   downloads, the search compared with `Gl.libraryDir`; `--launch FLUTTER.apk DIR` by hand on a Mac: what a Flutter app and a native crash (`gaps-fixture`) say without a library, and that Flutter draws with an installed one cold, warm and beamed. The warm case needs normal memory pressure, as standbys quit above it: before it looked for the launcher's `cold launch:` line, it passed without one),
   `check-launch-config.sh` (the launcher's saved-options loader and `launch-config.sh`; `finder.sh` is Mac-only),
-  `runner-hook-check.py` (CI quick check: the self-hosted runners' job-started hook, `runner-job-started.sh`, on 41 made-up events, forks, `main` and
+  `runner-hook-check.py` (CI quick check: the self-hosted runners' job-started hook, `runner-job-started.sh`, on 48 made-up events, forks, `main` and
   other jobs among them; a refusal must kill the process that stands for the runner's worker; about 5 s),
   `check-gnu-tools.sh` (CI quick check, issue 1113: GNU's tools ahead of macOS's in PATH, as with Homebrew coreutils'
   `gnubin`. Fails on a BSD-only call through PATH in any script, workflow or runtime class (`stat -f`, `cp -c`, `date -r`,
@@ -1106,7 +1106,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   from. Checked on a three-shard Mac run and the diff of PR 831 against JaCoCo XML (docs/coverage.md).
   `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`: all of `ci-smoke.sh`'s parts, `flutter` in `crawl`, and the suite) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner with `buildcache-arm64`, then checked in four parallel legs; on pull requests after `linux-smoke` and only when natives, the image, the Gradle build, a native fixture or the scripts these jobs run change, always on `main`; not required, but `release-checks` is, and it runs every part but `flutter` on the arm64 image when `docker/Dockerfile` or the image's build changes).
   `.github/workflows/startup-gate.yml` runs
-  `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; caches `work/jdk-24` on GitHub-hosted runners only, takes the runtime's libraries (`work/lib`, `work/runtime/lib`) on every Mac from the cache the Linux builds fill (a self-hosted Mac that is a fresh virtual machine for each job fetched them from Maven Central every time, and got 429s), trains the anchor while this commit builds, packages with `APKSIM_PACKAGE_DIR_ONLY=1` to skip tar/untar, snapshots fresh APFS clones of the newly trained homes for `footprint-gate` when both gates name the same anchor release; the Mac's job-started hook, `scripts/runner-job-started.sh`, lets through only this job and, on pull requests, `release.yml`'s `package`, which `PACKAGE_RUNNER` sends there, and refuses forks: docs/startup-gate.md). ci.yml's `changes` job skips the build, test and Mac jobs for a pull request or push to `main` that
+  `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; caches `work/jdk-24` on GitHub-hosted runners only, takes the runtime's libraries (`work/lib`, `work/runtime/lib`) on every Mac from the cache the Linux builds fill (a self-hosted Mac that is a fresh virtual machine for each job fetched them from Maven Central every time, and got 429s), trains the anchor while this commit builds, packages with `APKSIM_PACKAGE_DIR_ONLY=1` to skip tar/untar, snapshots fresh APFS clones of the newly trained homes for `footprint-gate` when both gates name the same anchor release; the Mac's job-started hook, `scripts/runner-job-started.sh`, lets through only this job and, on pull requests and a release branch's manual run, `release.yml`'s `package`, which `PACKAGE_RUNNER` sends there, and refuses forks: docs/startup-gate.md). ci.yml's `changes` job skips the build, test and Mac jobs for a pull request or push to `main` that
   touches only Markdown, `.txt`, `docs/`, `.claude/`, LICENSE or NOTICE, and startup-gate.yml's `gate-changes` skips `startup-gate` for one that touches
   nothing a packaged Mac launch is built from (only the test app, `docker/`, `native/linux/`, CI's check scripts or
   Python tools; skipped jobs count as passed for the required checks, which a workflow path filter would leave pending).
@@ -1297,7 +1297,7 @@ What was changed, and what keeps it short:
 - **`main`'s run is finished, with three legs at a time.** Each push to `main` cancelled the run before: 105 of the 137 runs
   of 20 to 22 December did not finish and 26 passed, so the runners they took checked nothing. Now the newest push waits
   for the run that is going, and `ci-changes.sh` compares it with the last commit whose run of that workflow passed, not
-  with the push before, so what was left out or failed is checked then. Nobody waits for `main`'s legs: `max-parallel` 3.
+  with the push before, so what was left out or failed is checked then. Nobody waits for `main`'s legs: `max-parallel` 3 (a release's tag runs them all at once).
   What must be read for each push, the commits' messages and addresses, is `main-commits.yml`, which has no queue. The test
   app's cache, which pull requests read, is filled by `release.yml`'s `apks` too, with the same key, as that starts at once.
 - **`startup-gate` is a workflow of its own.** GitHub re-runs a failed job only when its whole run has ended. A Mac that
@@ -1333,7 +1333,8 @@ with no limit it would be under 7, which is `changes`, `build` and one leg.
 
 The repository variable `LINUX_RUNNER` (JSON, as `STARTUP_GATE_RUNNER`: docs/startup-gate.md "A self-hosted Mac") sends
 `ci.yml`'s `minified`, `instrument-checks` and `quick-checks` and `release.yml`'s `apks` to a self-hosted x86_64 Linux
-machine, for the first attempt of pull requests from this repository's own branches:
+machine, for the first attempt of pull requests from this repository's own branches (`apks` of a release branch's candidate too, and
+`ci.yml`'s three of a release's tag):
 
 ```bash
 gh variable set LINUX_RUNNER --body '["self-hosted","Linux","X64"]'   # use the machine
