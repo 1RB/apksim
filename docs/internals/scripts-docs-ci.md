@@ -819,7 +819,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   known differences in `testapks/composeapp/window-frames-known.tsv`; docs/conformance.md "Window frames"; the check is
   not in CI yet),
   `hooks/` (`pre-push`: no direct pushes to main; `pre-commit`/`pre-push` run `check-private`, see "Git and pull
-  requests").
+  requests"). The hook checks added lines and file names in one grep per diff. It maps matching
+  line numbers back to locations without printing the added text. `scripts/check-private-check.py` tests
+  staged changes and commits, including an addition that looks like a diff header.
 - `docs/`: `architecture.svg` (the README’s hand-edited diagram of an interactive launch from APK to first frame).
   When the launch path changes, update the diagram and its text walkthrough in `website/pages/system-design.md`.
   `overlay_ui` copies both into every published version alongside the shared home page.

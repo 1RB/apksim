@@ -20,6 +20,7 @@ CHECKS = [
     ("PR selection and pilot", [sys.executable, "scripts/ci-pr-check.py"]),
     ("Every image check has a CI leg", ["scripts/ci-leg.sh", "--check"]),
     ("What a change makes CI run", ["scripts/ci-changes-check.sh"]),
+    ("Diff privacy checks", [sys.executable, "scripts/check-private-check.py"]),
     ("The Flutter fixture's build in CI", ["scripts/ci-flutter-apk.sh", "--check"]),
     ("Flutter run output", [sys.executable, "scripts/flutter-run-output-check.py"]),
     ("Fork Mac routing", [sys.executable, "scripts/check-fork-routing.py"]),
