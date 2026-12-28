@@ -821,7 +821,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `hooks/` (`pre-push`: no direct pushes to main; `pre-commit`/`pre-push` run `check-private`, see "Git and pull
   requests"). The hook checks added lines and file names in one grep per diff. It maps matching
   line numbers back to locations without printing the added text. `scripts/check-private-check.py` tests
-  staged changes and commits, including an addition that looks like a diff header.
+  staged changes and commits, including additions that look like diff headers and mixed encodings.
+  The diff reader uses Python 3 to replace invalid UTF-8 bytes before grep so macOS can match text
+  later on the line. The tools parsing diff headers and line numbers run in the C locale to keep
+  malformed bytes out of conversion errors.
 - `docs/`: `architecture.svg` (the README’s hand-edited diagram of an interactive launch from APK to first frame).
   When the launch path changes, update the diagram and its text walkthrough in `website/pages/system-design.md`.
   `overlay_ui` copies both into every published version alongside the shared home page.
