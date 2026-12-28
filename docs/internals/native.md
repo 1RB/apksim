@@ -71,9 +71,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Cost, in a loop in a native method on an M-series Mac (JDK 24, C1 only as apps run, medians of 21 interleaved rounds):
   `FindClass` of a loaded class 0.12 -> 1.1 us, on an attached thread 0.11 -> 2.0, a missing one 4.1 -> 8.8, about 6
   before the JIT has compiled it; `NewObjectArray` of four 0.07 -> 0.18.
+  Both (along with `criticalnative.h`, which `RegisterNatives` calls, `hwbuffer.c`, `atrace.c` and `devicepaths.c`, which can also run on a thread whose `JNIEnv` was
+  swapped by an ELF library) use the `jvalue[]` (`*A`) JNI calls rather than variadic `Call*Method`, so an ELF library
+  that wraps `JNIEnv->functions` with an Android-compiled forwarding table never receives host-ABI varargs. Not done:
+  `expatparser.c`, whose calls are variadic still: a library that leaves its table on a thread which then parses with SAX.
   Not done: HotSpot's `FromReflectedMethod` and `FromReflectedField` initialize the class too, and ART's do not; the IDs
   would have to be looked for by name and signature in what JVMTI lists for the class. Checked by `NativeLoaderTest.findClassFromANativeMethodDoesNotInitialize`,
-  `aNativeMethodsArrayDoesNotInitializeItsClass`, `findClassDoesNotWaitForAnotherThreadsInitializer` and
+  `aNativeMethodsArrayDoesNotInitializeItsClass`, `forwardedJniTableAvoidsVariadicCalls`,
+  `findClassDoesNotWaitForAnotherThreadsInitializer` and
   `aSubclassIsNotUsableWhileItsBaseRegistersItsNatives` (`onloadfixture.c`), and `DexLoadingTest`'s
   `aLoadersLibraryPathIsLookedIn` and `aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses` (`pluginfixture.c`).
 - **`java.io.FileDescriptor.descriptor` in JNI** (`jnifields.h`, in both bridges): ART stores the native descriptor in
