@@ -347,7 +347,7 @@ final class Framework {
         long next = (line(lastFrame) + 1) * FrameCallbacks.FRAME_NS; // whole milliseconds, so the first one past the line
         delay = Math.min(delay, Math.max(0, (next + 999_999) / 1_000_000 - now()));
       }
-      return held ? Math.min(delay, Math.max(0, lastFrame + 16 - now())) : delay;
+      return held ? Math.min(delay, Math.max(0, lastFrame + 50 - now())) : delay;
   }
 
   /** A turn of the main loop: what is due now, and a frame when the display is ready for one. */
@@ -356,11 +356,12 @@ final class Framework {
   void tick() { turn(true); }
 
   private void turn(boolean drawNow) {
-    if (held && now() >= lastFrame + 16) dirty = true;
+    if (held && now() >= lastFrame + 50) dirty = true;
     if (posted.getAndSet(false)) dirty = true;
     // Bound a turn so a runnable that reposts itself cannot starve control.
     // Layout and drawing belong to the frame whose callbacks have just run.
     frameCallbacks.ran = false;
+    boolean dispatched = false;
     for (int i = 0; i < 64 && !finished() && !(frameCallbacks.ran && dirty); i++) {
       if (modalAttached) {
         modalAttached = false;
@@ -369,7 +370,9 @@ final class Framework {
       else if (!closing.isEmpty()) destroy(closing.remove());
       else if (stack.element().recreate && !behind.away) recreate(stack.element());
       else if (!loopers.dispatch(now(), frames == 0 && dirty)) break;
+      dispatched = true;
     }
+    if (held && dispatched) dirty = true;
     if (!finished()) dirty |= animators.animate(now());
     if (dirty && !finished() && (drawNow || frameCallbacks.ran || frameDue())) {
       frames++;
@@ -380,7 +383,8 @@ final class Framework {
     }
   }
 
-  LongSupplier clock = () -> System.nanoTime() / 1_000_000;
+  private static final long CLOCK_ORIGIN_NS = System.nanoTime();
+  LongSupplier clock = () -> 60_000L + (System.nanoTime() - CLOCK_ORIGIN_NS) / 1_000_000L;
   long now() { return clock.getAsLong(); }
   static View view(Object peer) { return (View) ((Obj) peer).data; }
   static int bit(boolean value) { return value ? 1 : 0; }

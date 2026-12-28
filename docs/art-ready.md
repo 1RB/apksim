@@ -102,7 +102,8 @@ The default engine is the reference, not the truth. It keeps the system bars tha
 `--no-network`. The interpreter hides the bars and says that the device is offline, so those screens differ and are right.
 
 A recording is tied to the APK's hash and the script, and is refused after either changes, or when an older version of
-the script made it. Copy the folder to a Windows machine for a run there. Its memory numbers are then a Mac's (physical footprint) beside a Windows working set.
+the script made it. Copy the folder to a Windows machine for a run there. Both hosts report private resident memory
+(macOS physical footprint and Windows Private Working Set, excluding shared DLLs, `lib/modules` and mapped CDS/DEX pages).
 
 Without `--reference` the screens are compared with each other only, so a wrong but steady screen passes.
 

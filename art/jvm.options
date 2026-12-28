@@ -23,3 +23,5 @@
 -XX:+ShowHiddenFrames
 -Djdk.reflect.useNativeAccessorOnly=true
 -XX:MetaspaceSize=128m
+-XX:MinMetaspaceFreeRatio=5
+-XX:MaxMetaspaceFreeRatio=15

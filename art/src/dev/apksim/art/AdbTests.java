@@ -137,6 +137,7 @@ final class AdbTests {
     String exe = File.separatorChar == '\\' ? "java.exe" : "java";
     Path java = Path.of(System.getProperty("java.home"), "bin", exe);
     List<String> cmd = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:TieredStopAtLevel=1",
+        "--enable-native-access=ALL-UNNAMED",
         "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
         "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--permissions", launch.permissions,
         "--device", launch.device, "--locale", launch.locale, "--instrument", test.file.toString()));

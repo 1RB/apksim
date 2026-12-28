@@ -2,7 +2,10 @@
 """Run a Maestro test against an isolated headless device. Maestro 2.2.0, plus grpcio and adb for the default engine."""
 import argparse
 import asyncio
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # Unix-only; ART Maestro does not use translated-class locks.
 import hashlib
 import os
 import signal
@@ -684,19 +687,34 @@ def run_art(parser, args):
     lib = args.client.resolve().parent
     if not args.client.is_file() or not (lib / "maestro-cli-2.2.0.jar").is_file():
         parser.error("ART requires Maestro 2.2.0 (use --client PATH/to/lib/maestro-client.jar)")
+    exe = "java.exe" if os.name == "nt" else "java"
+    javac_exe = "javac.exe" if os.name == "nt" else "javac"
     bundled = ROOT / "work/jre/bin"
-    java = os.getenv("APKSIM_JAVA") or (str(bundled / "java") if (bundled / "javac").is_file() else shutil.which("java"))
+    java = os.getenv("APKSIM_JAVA")
+    if not java and (bundled / exe).is_file() and ((ROOT / "work/release").is_file() or (bundled / javac_exe).is_file()):
+        java = str(bundled / exe)
+    if not java and os.name == "nt":
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import art_jdk
+        try:
+            java = art_jdk.tool("java")
+        except SystemExit:
+            java = None
+    if not java:
+        java = shutil.which(exe)
     if not java:
         parser.error("ART Maestro requires a JDK (java on PATH or APKSIM_JAVA)")
     with tempfile.TemporaryDirectory(prefix="apksim-art-maestro-") as tmp:
-        cmd = [java, "-Djava.awt.headless=true", "-cp", str(lib / "*"), ROOT / "scripts/ArtMaestro.java",
-               ROOT / "apksim", args.apk.resolve(), Path(args.flow[0]).resolve(), Path(tmp).resolve()]
+        launcher_args = ["--direct", str(ROOT)] if os.name == "nt" else [str(ROOT / "apksim")]
+        cmd = [java, "-Djava.awt.headless=true", "-cp", str(lib / "*"), str(ROOT / "scripts/ArtMaestro.java"),
+               *launcher_args, str(args.apk.resolve()), str(Path(args.flow[0]).resolve()), str(Path(tmp).resolve())]
         with subprocess.Popen(cmd, env=dict(os.environ, APKSIM_NO_DEFAULTS="1")) as runner:
-            previous = signal.signal(signal.SIGTERM, lambda *_: runner.terminate())
+            previous = signal.signal(signal.SIGTERM, lambda *_: runner.terminate()) if hasattr(signal, "SIGTERM") else None
             try:
                 return runner.wait()
             finally:
-                signal.signal(signal.SIGTERM, previous)
+                if previous is not None:
+                    signal.signal(signal.SIGTERM, previous)
                 if runner.poll() is None:
                     runner.terminate()
 

@@ -20,6 +20,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * A proxy can implement Kotlin's mangled waitForAppToSettle method, which Java source cannot name. */
 final class ArtMaestro implements InvocationHandler {
   private final String launcher, apk, pkg;
+  private final boolean direct;
   private final Path home;
   private volatile Process worker;
   private Socket socket;
@@ -29,11 +30,32 @@ final class ArtMaestro implements InvocationHandler {
   private boolean away, fresh, coldLaunch;
   private static final int WIDTH = 822, HEIGHT = 1782; // ART phone
 
-  ArtMaestro(String launcher, String apk, String pkg, Path home) {
+  ArtMaestro(String launcher, boolean direct, String apk, String pkg, Path home) {
     this.launcher = launcher;
+    this.direct = direct;
     this.apk = apk;
     this.pkg = pkg;
     this.home = home;
+  }
+
+  private List<String> launchCommand(Path auth) {
+    List<String> cmd = new ArrayList<>();
+    if (direct) {
+      Path root = Path.of(launcher);
+      String exe = File.separatorChar == '\\' ? "java.exe" : "java";
+      cmd.add(Path.of(System.getProperty("java.home"), "bin", exe).toString());
+      cmd.add("@" + root.resolve("art/jvm.options"));
+      Path archive = root.resolve("work/art.options");
+      if (!Files.isRegularFile(root.resolve("work/release")) && Files.isRegularFile(archive)) cmd.add("@" + archive);
+      cmd.add("-Dapksim.state=" + home);
+      cmd.add("-jar");
+      cmd.add(root.resolve("work/art.jar").toString());
+    } else {
+      cmd.add(launcher);
+    }
+    cmd.addAll(List.of("--engine", "art", "--headless", "--no-network",
+        "--timeout", "600", "--data-slots", "maestro", "--permissions", permissions, "--control", "auto", "--control-token-file", auth.toString()));
+    return cmd;
   }
 
   private void start(Map<?, ?> extras) throws Exception {
@@ -45,8 +67,7 @@ final class ArtMaestro implements InvocationHandler {
     }
     String token = UUID.randomUUID().toString();
     Path auth = Files.writeString(Files.createTempFile(home, "control-", ".token"), token);
-    ProcessBuilder process = new ProcessBuilder(launcher, "--engine", "art", "--headless", "--no-network",
-        "--timeout", "600", "--data-slots", "maestro", "--permissions", permissions, "--control", "auto", "--control-token-file", auth.toString());
+    ProcessBuilder process = new ProcessBuilder(launchCommand(auth));
     if (fresh) process.command().add("--fresh");
     for (var entry : extras.entrySet()) {
       if (!(entry.getValue() instanceof Boolean)) throw new UnsupportedOperationException("ART supports boolean launch arguments");
@@ -235,9 +256,11 @@ final class ArtMaestro implements InvocationHandler {
   }
 
   public static void main(String[] args) throws Exception {
-    var commands = YamlCommandReader.INSTANCE.readCommands(Path.of(args[2]));
+    boolean direct = args.length >= 5 && args[0].equals("--direct");
+    int offset = direct ? 1 : 0;
+    var commands = YamlCommandReader.INSTANCE.readCommands(Path.of(args[offset + 2]));
     String pkg = YamlCommandReader.INSTANCE.getConfig(commands).getAppId();
-    var device = new ArtMaestro(args[0], args[1], pkg, Path.of(args[3]));
+    var device = new ArtMaestro(args[offset], direct, args[offset + 1], pkg, Path.of(args[offset + 3]));
     Driver driver = (Driver) Proxy.newProxyInstance(Driver.class.getClassLoader(), new Class<?>[]{Driver.class}, device);
     Runtime.getRuntime().addShutdownHook(new Thread(() -> {
       Process worker = device.worker;

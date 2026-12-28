@@ -34,12 +34,18 @@ final class Stats {
           }
         }
       } else if (os.startsWith("Windows")) {
+        // Prefer Private Working Set (resident private pages only, excluding shared DLLs, lib/modules,
+        // mapped CDS archives and clean read-only DEX mappings) so readings match macOS phys_footprint.
+        long pws = HostMemory.privateWorkingSetMb();
+        if (pws > 0) return pws;
         Path system = Path.of(System.getenv("SystemRoot"), "System32");
         Path shell = system.resolve("WindowsPowerShell/v1.0/powershell.exe");
         try {
           String bytes = query(shell.toString(), "-NoProfile", "-NonInteractive", "-Command",
-              "[System.Diagnostics.Process]::GetProcessById(" + pid + ").WorkingSet64");
-          long size = Long.parseLong(bytes.trim()) >> 20;
+              "$p=(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=" + pid
+                  + "' -ErrorAction SilentlyContinue | Select-Object -First 1).WorkingSetPrivate;"
+                  + "if ($p -gt 0) { $p } else { [System.Diagnostics.Process]::GetProcessById(" + pid + ").WorkingSet64 }");
+          long size = parseBytesMb(bytes);
           if (size > 0) return size;
         } catch (IOException | NumberFormatException ignored) {
           // Cold PowerShell startup can exceed the helper deadline. Ask Windows directly below.
@@ -64,6 +70,18 @@ final class Stats {
       // Keep stats available when the host denies or cannot report memory use.
     }
     return -1;
+  }
+
+  static long parseBytesMb(String output) {
+    if (output == null) return -1;
+    String trimmed = output.trim();
+    if (trimmed.isEmpty()) return -1;
+    try {
+      long size = Long.parseLong(trimmed) >> 20;
+      return size > 0 ? size : -1;
+    } catch (NumberFormatException ignored) {
+      return -1;
+    }
   }
 
   // tasklist's last CSV field is the working set in KiB, with localized separators and unit.

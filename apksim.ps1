@@ -3,7 +3,9 @@
   apksim on Windows runs the Linux image in Docker Desktop by default.
 
 .DESCRIPTION
-  .\apksim.ps1 --engine art [options] app.apk      experimental local DEX interpreter (JDK 17+, scripts\build-art.ps1)
+  .\apksim.ps1 --engine art [options] app.apk            local DEX interpreter (bundled JRE or JDK 17+)
+  .\apksim.ps1 mcp --engine art --apps DIR [...]         offline MCP server on ART (Python 3)
+  .\apksim.ps1 maestro --engine art app.apk flow.yaml    Maestro 2.2.0 Orchestra flow on ART (Python 3)
 
   Docker Desktop (WSL2 backend):
   .\apksim.ps1 [apksim options] app.apk            run an APK headless (e.g. --exit-after-first-frame --shot out\app.png)
@@ -51,6 +53,137 @@ $LiteralOptions = @(
   '--shard-label', '--source-prefix', '--order', '--record', '--record-format'
 )
 
+function Resolve-ArtJava([string]$root) {
+  $exe = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
+  if ($env:APKSIM_JAVA) {
+    if ((Test-Path -LiteralPath $env:APKSIM_JAVA -PathType Leaf) -or (Get-Command $env:APKSIM_JAVA -CommandType Application -ErrorAction SilentlyContinue)) { return $env:APKSIM_JAVA }
+    return $null
+  }
+  if ($env:APKSIM_JDK) {
+    $j = Join-Path (Join-Path $env:APKSIM_JDK 'bin') $exe
+    if (Test-Path -LiteralPath $j -PathType Leaf) { return $j }
+    return $null
+  }
+  $releaseFile = Join-Path (Join-Path $root 'work') 'release'
+  $bundled = Join-Path (Join-Path (Join-Path (Join-Path $root 'work') 'jre') 'bin') $exe
+  # Installed releases prefer their matched bundled JRE even when host JAVA_HOME points elsewhere.
+  if ((Test-Path -LiteralPath $releaseFile -PathType Leaf) -and (Test-Path -LiteralPath $bundled -PathType Leaf)) {
+    return $bundled
+  }
+  $candidates = New-Object System.Collections.Generic.List[string]
+  $savedPath = Join-Path (Join-Path $root 'work') 'jdk.path'
+  if (Test-Path -LiteralPath $savedPath -PathType Leaf) {
+    $saved = (Get-Content -LiteralPath $savedPath -TotalCount 1).Trim()
+    if ($saved) {
+      $homeDir = if ([IO.Path]::IsPathRooted($saved)) { $saved } else { Join-Path $root $saved }
+      $candidates.Add((Join-Path (Join-Path $homeDir 'bin') $exe))
+    }
+  }
+  if ($env:JAVA_HOME) { $candidates.Add((Join-Path (Join-Path $env:JAVA_HOME 'bin') $exe)) }
+  $candidates.Add((Join-Path (Join-Path (Join-Path (Join-Path $root 'work') 'jdk-24') 'bin') $exe))
+  $onPath = Get-Command $exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($onPath) { $candidates.Add($onPath.Source) }
+  $fallback = $null
+  foreach ($cand in $candidates) {
+    if (-not $cand -or -not (Test-Path -LiteralPath $cand -PathType Leaf)) { continue }
+    $homeDir = Split-Path -Parent (Split-Path -Parent $cand)
+    $relFile = Join-Path $homeDir 'release'
+    $major = 0
+    if (Test-Path -LiteralPath $relFile -PathType Leaf) {
+      $relText = Get-Content -LiteralPath $relFile -Raw
+      if ($relText -match '(?m)^JAVA_VERSION="(\d+)') { $major = [int]$Matches[1] }
+    }
+    if ($major -gt 0 -and $major -lt 17) { continue }
+    if ($major -ge 22) { return $cand }
+    if (-not $fallback) { $fallback = $cand }
+  }
+  return $fallback
+}
+
+function Resolve-ArtState([string]$root) {
+  if ($env:APKSIM_HOME) { return $env:APKSIM_HOME }
+  if ($env:LOCALAPPDATA) { return Join-Path $env:LOCALAPPDATA 'apksim' }
+  $releaseFile = Join-Path (Join-Path $root 'work') 'release'
+  if ((Test-Path -LiteralPath $releaseFile -PathType Leaf) -and $env:HOME) {
+    return Join-Path (Join-Path (Join-Path $env:HOME '.local') 'state') 'apksim'
+  }
+  return Join-Path $root 'work'
+}
+
+function Test-ReparsePoint([string]$path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $false }
+  $item = Get-Item -LiteralPath $path -Force
+  return (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
+}
+
+function Resolve-ArtArchive([string]$root, [string]$state, [string]$java, [string]$options, [string]$jar) {
+  $releaseFile = Join-Path (Join-Path $root 'work') 'release'
+  if (-not (Test-Path -LiteralPath $releaseFile -PathType Leaf)) {
+    # Source checkout: use the build's class archive options if present.
+    $archive = Join-Path (Join-Path $root 'work') 'art.options'
+    if (Test-Path -LiteralPath $archive -PathType Leaf) { return @("@$archive") }
+    return @()
+  }
+  # Installed release: dump and reuse a user-state CDS archive under $state\cache\cds\art.jsa.
+  if ($env:APKSIM_NOCACHE) { return @() }
+  $classList = Join-Path (Join-Path $root 'work') 'art.classlist'
+  if (-not (Test-Path -LiteralPath $classList -PathType Leaf)) { return @() }
+  $cacheRoot = Join-Path $state 'cache'
+  $cdsDir = Join-Path $cacheRoot 'cds'
+  $jsa = Join-Path $cdsDir 'art.jsa'
+  $stampFile = Join-Path $cdsDir 'art.jsa.root'
+  if ((Test-ReparsePoint $cacheRoot) -or (Test-ReparsePoint $cdsDir) -or (Test-ReparsePoint $jsa)) { return @() }
+  $jarItem = Get-Item -LiteralPath $jar
+  $ver = (Get-Content -LiteralPath $releaseFile -TotalCount 1).Trim()
+  $stamp = "$root|$java|$($jarItem.Length)|$($jarItem.LastWriteTimeUtc.Ticks)|$ver"
+  if ((Test-Path -LiteralPath $jsa -PathType Leaf) -and (Get-Item -LiteralPath $jsa).Length -gt 0 -and
+      (Test-Path -LiteralPath $stampFile -PathType Leaf) -and ((Get-Content -LiteralPath $stampFile -Raw).Trim() -eq $stamp)) {
+    return @('-XX:ArchiveRelocationMode=0', "-XX:SharedArchiveFile=$jsa")
+  }
+  try {
+    New-Item -ItemType Directory -Force -Path $cdsDir | Out-Null
+    $tmpDir = Join-Path $cdsDir ('art-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $tmpJsa = Join-Path $tmpDir 'art.jsa'
+    try {
+      $prevPref = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        $dumpArgs = @("@$options")
+        if ($IsMacOS) { $dumpArgs += '-XX:SharedBaseAddress=0x100000000000' }
+        $dumpArgs += @('-Xshare:dump', '-Xlog:cds*=error', "-XX:SharedClassListFile=$classList",
+          "-XX:SharedArchiveFile=$tmpJsa", '-cp', $jar)
+        & $java @dumpArgs *> $null
+        $dumpCode = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $prevPref
+      }
+      if ($dumpCode -eq 0 -and (Test-Path -LiteralPath $tmpJsa -PathType Leaf) -and (Get-Item -LiteralPath $tmpJsa).Length -gt 0) {
+        Move-Item -Force -LiteralPath $tmpJsa -Destination $jsa
+        [IO.File]::WriteAllText($stampFile, "$stamp`n", (New-Object System.Text.UTF8Encoding $false))
+        return @('-XX:ArchiveRelocationMode=0', "-XX:SharedArchiveFile=$jsa")
+      }
+    } finally {
+      if (Test-Path -LiteralPath $tmpDir) { Remove-Item -Recurse -Force -LiteralPath $tmpDir -ErrorAction SilentlyContinue }
+    }
+  } catch {
+    # Locked by a concurrent launch or non-CDS JVM: continue without CDS.
+  }
+  [Console]::Error.WriteLine('[apksim] art: could not create the class archive, starting without it')
+  return @()
+}
+
+function Resolve-Python {
+  foreach ($name in 'python', 'python3', 'py') {
+    $cmd = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) {
+      if ($name -eq 'py') { return @($cmd.Source, '-3') }
+      return @($cmd.Source)
+    }
+  }
+  return $null
+}
+
 # The local engine takes Windows paths as typed. Decide before probing Docker or changing any arguments.
 # A literal pattern or an instrumentation extra named --engine must never select a local process.
 for ($i = 0; $i + 1 -lt $args.Count; $i++) {
@@ -58,32 +191,50 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
   if ($a -cin '-e','--ez','--network') { $i += 2; continue }
   if ($a -cin '--instrument','--plugin','--ble','--webview','--location','--font-scale','--data-slots','--data-file','--sdcard-file','--adb','--control','--control-token-file','--timeout' -or $LiteralOptions -ccontains $a -or $OutputOptions -ccontains $a) { $i++; continue }
   if ($a -cne '--engine' -or $args[$i + 1] -cne 'art') { continue }
-  if ($args[0] -in 'serve','control','instrument','pull','shell') {
-    [Console]::Error.WriteLine('--engine art requires a plain launch. Use --control PORT for the control channel.')
+  $first = [string]$args[0]
+  if ($first -in 'mcp','maestro') {
+    $scriptName = if ($first -eq 'mcp') { 'mcp.py' } else { 'maestro.py' }
+    $scriptPath = Join-Path (Join-Path $PSScriptRoot 'scripts') $scriptName
+    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+      [Console]::Error.WriteLine("Missing $scriptPath for $first --engine art.")
+      exit 2
+    }
+    $py = Resolve-Python
+    if (-not $py) {
+      [Console]::Error.WriteLine("$first --engine art requires Python 3 on PATH.")
+      exit 2
+    }
+    $subArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }
+    $ErrorActionPreference = 'Continue'
+    if ($py.Count -gt 1) {
+      & $py[0] $py[1] $scriptPath @subArgs
+    } else {
+      & $py[0] $scriptPath @subArgs
+    }
+    exit $LASTEXITCODE
+  }
+  if ($first -in 'serve','control','instrument','pull','shell') {
+    [Console]::Error.WriteLine('--engine art requires a plain launch. Use --control PORT for the control channel or --instrument TEST.apk APP.apk for tests.')
     exit 2
   }
-  $jar = Join-Path $PSScriptRoot 'work/art.jar'
-  $options = Join-Path $PSScriptRoot 'art/jvm.options'
+  $jar = Join-Path (Join-Path $PSScriptRoot 'work') 'art.jar'
+  $options = Join-Path (Join-Path $PSScriptRoot 'art') 'jvm.options'
   if (-not (Test-Path -LiteralPath $jar -PathType Leaf) -or -not (Test-Path -LiteralPath $options -PathType Leaf)) {
     [Console]::Error.WriteLine('Missing local engine. Run .\scripts\build-art.ps1 from the source checkout first.')
     exit 2
   }
-  $java = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
-  if ($env:JAVA_HOME) { $java = Join-Path $env:JAVA_HOME "bin/$java" }
-  if (-not (Get-Command $java -CommandType Application -ErrorAction SilentlyContinue)) {
-    [Console]::Error.WriteLine('--engine art needs a JDK 17 or newer. Set JAVA_HOME or put java on PATH.')
+  $java = Resolve-ArtJava $PSScriptRoot
+  if (-not $java) {
+    [Console]::Error.WriteLine('--engine art needs a JDK 17 or newer. Set APKSIM_JDK or JAVA_HOME, or put java on PATH.')
     exit 2
   }
   $ErrorActionPreference = 'Continue'   # Windows PowerShell may report stderr output as an error
-  $state = if ($env:APKSIM_HOME) { $env:APKSIM_HOME } elseif ($env:LOCALAPPDATA) {
-    Join-Path $env:LOCALAPPDATA 'apksim'
-  } else { Join-Path $PSScriptRoot 'work' }
+  $state = Resolve-ArtState $PSScriptRoot
   $vm = @("@$options", "-Dapksim.state=$state")
-  # The build's class archive (ClassArchive.java). A JVM it was not made by ignores it.
-  $archive = Join-Path $PSScriptRoot 'work/art.options'
-  if (Test-Path -LiteralPath $archive -PathType Leaf) { $vm += "@$archive" }
+  $archiveOpts = @(Resolve-ArtArchive $PSScriptRoot $state $java $options $jar)
+  if ($archiveOpts.Count -gt 0) { $vm += $archiveOpts }
   if ($args -ccontains '--allow-native') {
-    $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-native.options')
+    $vm += '@' + (Join-Path (Join-Path $PSScriptRoot 'art') 'jvm-native.options')
     # The JVM's optimizing compiler pays where native code draws every frame (Flutter), or compiles a bundle of plain
     # JavaScript (React Native without Hermes bytecode, which starts with c6 1f bc 03).
     $apk = [string]$args[$args.Count - 1]
@@ -99,7 +250,7 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
           try { $heavy = $in.ReadByte() -ne 0xc6 -or $in.ReadByte() -ne 0x1f -or $in.ReadByte() -ne 0xbc -or $in.ReadByte() -ne 0x03 }
           finally { $in.Dispose() }
         }
-        if ($heavy) { $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-c2.options') }
+        if ($heavy) { $vm += '@' + (Join-Path (Join-Path $PSScriptRoot 'art') 'jvm-c2.options') }
       } catch [IO.InvalidDataException] {
         # Not an APK. The engine says so.
       } finally {
@@ -113,12 +264,17 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
       & $java @vm "-Djava.io.tmpdir=$tmp" -jar $jar @args
       exit $LASTEXITCODE
     } finally {
-      Remove-Item -LiteralPath $tmp -Recurse -Force
+      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
   } else {
     & $java @vm -jar $jar @args
     exit $LASTEXITCODE
   }
+}
+
+if ($args.Count -gt 0 -and ([string]$args[0] -in 'mcp','maestro')) {
+  [Console]::Error.WriteLine("$($args[0]) on Windows requires --engine art (e.g. .\apksim.ps1 $($args[0]) --engine art ...).")
+  exit 2
 }
 
 # -Port and -Apps are the only arguments read here; everything else is kept as it came.

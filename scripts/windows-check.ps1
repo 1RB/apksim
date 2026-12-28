@@ -224,6 +224,9 @@ Invoke-Case 'extra named --engine does not start a local process' `
 Invoke-Refused 'control cannot launch translated native code' `
   @('control', '--engine', 'art', '--allow-native', 'app.apk') '*plain launch*'
 Invoke-Refused 'control subcommand with local engine' @('control', '--engine', 'art', 'app.apk') '*plain launch*'
+Invoke-Refused 'instrument subcommand with local engine' @('instrument', '--engine', 'art', 'app.apk', 'test.apk') '*plain launch*'
+Invoke-Refused 'mcp without --engine art is refused on Windows' @('mcp', '--apps', '.') '*requires --engine art*'
+Invoke-Refused 'maestro without --engine art is refused on Windows' @('maestro', 'app.apk', 'flow.yaml') '*requires --engine art*'
 Remove-Log
 Push-Location $Cwd
 $r = Invoke-Script @('--headless', '--engine', 'art', 'app.apk') $Copy
@@ -232,6 +235,79 @@ if ($r.Code -ne 2 -or $r.Output -notlike '*build-art.ps1*' -or (Test-Path $Log))
   Write-Host "FAIL unbuilt engine: exit $($r.Code), docker called: $(Test-Path $Log)`n  $($r.Output.Trim())"
   $fails++
 } else { Write-Host 'ok   unbuilt local engine never falls back to Docker' }
+
+# 9. Packaged install layout with spaces: bundled JRE wins over broken JAVA_HOME, user-state CDS under LOCALAPPDATA.
+$PkgDir = Join-Path $Work 'packaged apksim'
+$PkgWork = Join-Path $PkgDir 'work'
+$PkgArt = Join-Path $PkgDir 'art'
+$PkgJreBin = Join-Path (Join-Path $PkgWork 'jre') 'bin'
+New-Item -ItemType Directory -Force -Path $PkgWork, $PkgArt, $PkgJreBin | Out-Null
+Copy-Item -LiteralPath $Script -Destination (Join-Path $PkgDir 'apksim.ps1')
+Set-Content -LiteralPath (Join-Path $PkgWork 'art.jar') -Value 'jar'
+Set-Content -LiteralPath (Join-Path $PkgWork 'art.classlist') -Value 'java/lang/Object'
+Set-Content -LiteralPath (Join-Path $PkgWork 'release') -Value '0.0.0-test'
+Set-Content -LiteralPath (Join-Path $PkgArt 'jvm.options') -Value '-Xmx64m'
+$FakeJavaLog = Join-Path $Work 'fake-java.log'
+$FakeJavaName = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
+$FakeJava = Join-Path $PkgJreBin $FakeJavaName
+if ($env:OS -eq 'Windows_NT') {
+  # On Windows a .cmd stand-in via APKSIM_JAVA delegates to PowerShell so spaces in paths are exact.
+  $FakeJavaPs1 = Join-Path $Work 'fake-java.ps1'
+  Set-Content -LiteralPath $FakeJavaPs1 -Value @'
+$log = $env:APKSIM_FAKE_JAVA_LOG
+[IO.File]::AppendAllLines($log, [string[]]$args)
+foreach ($arg in $args) {
+  if ($arg -like '-XX:SharedArchiveFile=*') {
+    $out = $arg.Substring('-XX:SharedArchiveFile='.Length)
+    [IO.File]::WriteAllText($out, 'jsa')
+  }
+}
+exit 0
+'@
+  $FakeJava = Join-Path $Work 'fake java.cmd'
+  Set-Content -LiteralPath $FakeJava -Encoding ascii -Value "@echo off`r`n`"$HostExe`" -NoProfile -ExecutionPolicy Bypass -File `"$FakeJavaPs1`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+  $env:APKSIM_FAKE_JAVA_LOG = $FakeJavaLog
+} else {
+  Set-Content -LiteralPath $FakeJava -Value @"
+#!/bin/sh
+printf '%s\n' "`$@" >> "$FakeJavaLog"
+for arg in "`$@"; do
+  case "`$arg" in
+    -XX:SharedArchiveFile=*) printf 'jsa\n' > "`${arg#-XX:SharedArchiveFile=}" ;;
+  esac
+done
+exit 0
+"@
+  chmod +x $FakeJava
+}
+$prevJava = $env:APKSIM_JAVA
+$prevJdk = $env:APKSIM_JDK
+$prevJavaHome = $env:JAVA_HOME
+$prevHome = $env:APKSIM_HOME
+$env:JAVA_HOME = Join-Path $Work 'nonexistent jdk'
+$env:APKSIM_JDK = $null
+$env:APKSIM_HOME = $null
+if ($env:OS -eq 'Windows_NT') { $env:APKSIM_JAVA = $FakeJava } else { $env:APKSIM_JAVA = $null }
+try {
+  Remove-Log
+  Push-Location $Cwd
+  $r1 = Invoke-Script @('--engine', 'art', '--headless', 'app.apk') (Join-Path $PkgDir 'apksim.ps1')
+  Pop-Location
+  $cdsFile = Join-Path (Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'apksim') 'cache') 'cds') 'art.jsa'
+  $javaOut = if (Test-Path -LiteralPath $FakeJavaLog) { Get-Content -LiteralPath $FakeJavaLog -Raw } else { '' }
+  if ($r1.Code -eq 0 -and (Test-Path -LiteralPath $cdsFile -PathType Leaf) -and
+      ($javaOut -like '*-XX:SharedArchiveFile=*art.jsa*') -and -not (Test-Path $Log)) {
+    Write-Host 'ok   packaged ART creates user-state CDS archive with spaces in path'
+  } else {
+    Write-Host "FAIL packaged ART CDS: exit $($r1.Code), cds=$(Test-Path -LiteralPath $cdsFile), log=$javaOut`n  $($r1.Output.Trim())"
+    $fails++
+  }
+} finally {
+  $env:APKSIM_JAVA = $prevJava
+  $env:APKSIM_JDK = $prevJdk
+  $env:JAVA_HOME = $prevJavaHome
+  $env:APKSIM_HOME = $prevHome
+}
 
 Remove-Item -Recurse -Force $Work
 if ($fails) { Write-Host "$fails failed"; exit 1 }

@@ -5,7 +5,7 @@ Usage: notices.py --check                 the list, the texts and THIRD-PARTY-NO
        notices.py --write                 writes those tables from the list
        notices.py --artifacts RUNTIME     what is in a runtime folder (work/runtime, after scripts/build.sh) is on the list
        notices.py --fonts RUNTIME         prints licenses/fonts.txt for a runtime folder's fonts
-       notices.py --package DIR [mac|linux]  a staged package holds the notices and every text its components need
+       notices.py --package DIR [mac|linux|windows]  a staged package holds the notices and every text its components need
        notices.py --self-test             the checks above can fail
 
 --artifacts is what notices a dependency upgrade that brings something new. It reads every jar and the Java packages
@@ -453,7 +453,7 @@ def main(a):
         bad, said = check(), "the list, the texts and the tables agree"
     elif a[:1] == ["--artifacts"] and len(a) == 2:
         bad, said = artifacts(a[1]), f"everything found in {a[1]} is on the list"
-    elif a[:1] == ["--package"] and len(a) == 3 and a[2] in ("mac", "linux"):
+    elif a[:1] == ["--package"] and len(a) == 3 and a[2] in ("mac", "linux", "windows"):
         bad, said = package(a[1], a[2]), f"{a[1]} has its notices"
     else:
         fail("usage: " + __doc__.split("Usage: ")[1].split("\n\n")[0])

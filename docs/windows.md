@@ -11,13 +11,33 @@ The experimental [`--engine art` interpreter](art.md) runs DEX directly in a Win
 It has a limited Android API and runs without Docker, WSL, the Android CLI or Robolectric.
 Use trusted APKs only. The process has your Windows account's access to files and the network.
 
-From the source checkout, with a HotSpot JDK 17 or newer on `PATH` or pointed to by `JAVA_HOME`, run
+### Standalone packaged distribution
+
+Build a self-contained Windows ART archive (with a `jlink`-linked JRE, `apksim.ps1`, `apksim.cmd`,
+and portable `work/art.classlist`) with:
+
+```powershell
+.\scripts\package-windows.ps1 -Version 0.110.0
+python scripts\art-windows-release-check.py dist\apksim-0.110.0-windows-x64.zip
+```
+
+Unpack the zip anywhere (including read-only folders or paths with spaces). The bundled JRE under
+`work\jre` is preferred automatically over host `JAVA_HOME`, and the per-install CDS archive and
+app data live under `%LOCALAPPDATA%\apksim` (`%LOCALAPPDATA%\apksim\cache\cds\art.jsa`, or
+`APKSIM_HOME` when set). Pass `-BundleJre:$false` to build a slim zip that discovers a host JDK 17+
+(`APKSIM_JAVA`, `APKSIM_JDK`, `JAVA_HOME`, or `PATH`).
+
+### From a source checkout
+
+With a HotSpot JDK 17 or newer on `PATH` or pointed to by `JAVA_HOME` or `APKSIM_JDK`, run
 
 ```powershell
 .\scripts\build-art.ps1
 .\apksim.ps1 --engine art .\testapks\keyboard-fixture\keyboard-fixture.apk
 .\apksim.ps1 --engine art --headless --exit-after-first-frame --shot screen.png .\testapks\keyboard-fixture\keyboard-fixture.apk
 .\apksim.ps1 --engine art --headless --control 7400 .\testapks\focus-fixture\focus-fixture.apk
+.\apksim.ps1 mcp --engine art --apps .\testapks\keyboard-fixture
+.\apksim.ps1 maestro --engine art .\testapks\keyboard-fixture\keyboard-fixture.apk .\scripts\maestro-art.yaml
 ```
 
 For the Compose sample's home screen, build and run with JDK 22+ so the
@@ -44,10 +64,15 @@ Pass `--windows pwsh` to check the PowerShell 7 launcher instead.
 Rebuild after changing the interpreter. Use Windows paths, quoting spaces as usual. The first launch opens
 a Swing window on a desktop. Click to tap, type in the focused field and press Esc for Back. For the last command,
 run `python scripts\drive.py 7400 nodes stats quit` in another terminal. The `footprintMb` value is the Java
-process's working set in MiB. An explicit `stats` query starts Windows PowerShell briefly to read that value
-and reports `-1` when it cannot be read. Windows PowerShell 5.1 and PowerShell 7 can both launch the engine.
-Use `--control PORT` directly. The wrapper's `control`, `instrument` and `serve` subcommands belong to Docker.
-A local engine error ends the launch without falling back to the image.
+process's Private Working Set in MiB (resident private pages only, excluding shared DLLs, `lib/modules`, mapped
+CDS archives and clean read-only DEX mappings, matching macOS `phys_footprint`). On JDK 22+ ART reads this
+in-process via Win32 FFM (`K32GetProcessMemoryInfo` / `K32QueryWorkingSet`) and trims freed C-heap blocks during
+idle trim (`_heapmin` / `HeapCompact`); on JDK 17–21 it falls back to PowerShell `WorkingSetPrivate`, then
+`WorkingSet64` and `tasklist`, reporting `-1` when unreadable. Windows PowerShell 5.1 and PowerShell 7 can both
+launch the engine, and `apksim.cmd` wraps `apksim.ps1` for `cmd.exe`.
+Use `--control PORT` directly for the control channel and `--instrument TEST.apk APP.apk` for direct test runs;
+`mcp --engine art` and `maestro --engine art` run locally through Python 3. The wrapper's `control`, `instrument`
+and `serve` subcommands belong to Docker. A local engine error ends the launch without falling back to the image.
 
 With a trusted ARM64-only APK on Windows x64, run the local interpreter as follows.
 

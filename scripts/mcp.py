@@ -15,9 +15,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 def installed_state():
     """An installed release's state folder, as the launcher chooses it: ~/Library/Application Support/apksim on a Mac,
-    $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
+    %LOCALAPPDATA%\\apksim on Windows, $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
     if sys.platform == "darwin":
         return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "apksim")
     return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
 
 
@@ -468,13 +470,24 @@ class Instance:
         try:
             self.proc.wait(8)
         except Exception:
-            for sig in (signal.SIGTERM, signal.SIGKILL):
+            if os.name == "nt":
                 try:
-                    os.killpg(self.proc.pid, sig)
+                    self.proc.terminate()
                     self.proc.wait(3)
-                    break
                 except Exception:
-                    pass
+                    try:
+                        self.proc.kill()
+                        self.proc.wait(3)
+                    except Exception:
+                        pass
+            else:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(self.proc.pid, sig)
+                        self.proc.wait(3)
+                        break
+                    except Exception:
+                        pass
         self.release()
 
     def release(self):
@@ -490,17 +503,33 @@ class Instance:
 
 
 class Dir:
-    """A folder held open by descriptor. The app may write the folders it shares with the server and swap a name for a
-    symlink at any time, so every access is relative to the descriptor opened at start with O_NOFOLLOW, never to a path
-    that is resolved again: a file is opened with O_NOFOLLOW and must be a regular file, and a write goes to a new
-    name that is renamed over the target, which replaces a link instead of writing through it."""
+    """A folder held open by descriptor on Unix (O_NOFOLLOW/dir_fd), or with strict containment checks on Windows."""
 
     def __init__(self, path):
         os.makedirs(path, exist_ok=True)
-        self.path = path
-        self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self.path = os.path.realpath(path)
+        self.unix = hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and os.name != "nt"
+        self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW) if self.unix else None
+
+    def _safe_path(self, name):
+        if os.path.basename(name) != name or name in ("", ".", ".."):
+            raise Fail("invalid file name: %s" % name)
+        full = os.path.join(self.path, name)
+        if os.path.islink(full):
+            raise Fail("%s is a symlink" % name)
+        resolved = os.path.realpath(full)
+        if os.path.dirname(resolved) != self.path:
+            raise Fail("%s escapes %s" % (name, self.path))
+        return full
 
     def read(self, name):
+        if not self.unix:
+            full = self._safe_path(name)
+            st = os.lstat(full)
+            if not stat.S_ISREG(st.st_mode):
+                raise Fail("%s is not a regular file" % name)
+            with open(full, "rb") as f:
+                return f.read()
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
@@ -509,6 +538,17 @@ class Dir:
 
     def write(self, name, data):
         tmp = "%s.tmp-%d" % (name, os.getpid())
+        if not self.unix:
+            dst = self._safe_path(name)
+            tmp_path = self._safe_path(tmp)
+            try:
+                with open(tmp_path, "wb") as w:
+                    w.write(data)
+                os.replace(tmp_path, dst)
+            except BaseException:
+                self.unlink(tmp)
+                raise
+            return
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=self.fd)
         try:
             with os.fdopen(fd, "wb") as w:
@@ -520,13 +560,16 @@ class Dir:
 
     def unlink(self, name):
         try:
-            os.unlink(name, dir_fd=self.fd)
+            if not self.unix:
+                os.unlink(self._safe_path(name))
+            else:
+                os.unlink(name, dir_fd=self.fd)
         except OSError:
             pass
 
     def size(self, name):
         try:
-            st = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+            st = os.lstat(self._safe_path(name)) if not self.unix else os.stat(name, dir_fd=self.fd, follow_symlinks=False)
         except OSError:
             return 0
         return st.st_size if stat.S_ISREG(st.st_mode) else 0
@@ -545,6 +588,7 @@ class Server:
         self.shotdir = None  # where the flight recorder saves by default, opened when first needed
         self.max, self.window = args.max, args.window
         self.apksim = args.apksim or os.path.join(ROOT, "apksim")
+        self.custom_apksim = bool(args.apksim)
         self.inst = {}
         self.n = 0
         self.engine = getattr(args, "engine", "apksim")
@@ -646,7 +690,13 @@ class Server:
         opts = a.get("options", [])
         if not isinstance(opts, list) or not all(isinstance(o, str) for o in opts):
             raise Fail("options is a list of strings")
-        cmd = [self.apksim, "--control", "auto", "--no-autofill", "--data-slots", "mcp"]
+        if self.engine == "art" and os.name == "nt" and not self.custom_apksim:
+            if os.path.join(ROOT, "scripts") not in sys.path:
+                sys.path.insert(0, os.path.join(ROOT, "scripts"))
+            import art_jdk
+            cmd = [str(part) for part in art_jdk.windows_launcher(state=STATE)] + ["--control", "auto", "--no-autofill", "--data-slots", "mcp"]
+        else:
+            cmd = [self.apksim, "--control", "auto", "--no-autofill", "--data-slots", "mcp"]
         if self.engine == "art":
             if a.get("record"):
                 raise Fail("ART does not support flight recording")
@@ -685,8 +735,13 @@ class Server:
         cmd.append(apk)
         env = dict(os.environ, APKSIM_LOGCAT="1", APKSIM_NO_DEFAULTS="1")
         self.n += 1
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                             env=env, start_new_session=True)
+        popen_kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", errors="replace", env=env)
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
+        p = subprocess.Popen(cmd, **popen_kwargs)
         i = Instance("a%d" % self.n, p, os.path.basename(apk), self.engine)
         self.inst[i.id] = i
         try:
@@ -1355,8 +1410,10 @@ def main():
     LIMITS.update(call=args.call_timeout, launch=args.launch_timeout)
     srv = Server(args)
     atexit.register(srv.shutdown)
-    for s in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, lambda *_: sys.exit(0))
+    for sig_name in ("SIGTERM", "SIGHUP"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, lambda *_: sys.exit(0))
 
     def send(o):
         sys.stdout.write(json.dumps(o, separators=(",", ":"), ensure_ascii=False) + "\n")

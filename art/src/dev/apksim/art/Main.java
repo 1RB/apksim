@@ -259,7 +259,11 @@ public final class Main {
          ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins)) {
       // Share the control wait with guest loopers. A full queue already guarantees a wakeup.
       Control.Request wake = new Control.Request(null);
-      vm.wakeup = () -> { if (!control.requests.contains(wake)) control.requests.offer(wake); };
+      java.util.concurrent.Semaphore preDrawWake = new java.util.concurrent.Semaphore(0);
+      vm.wakeup = () -> {
+        if (preDrawWake.availablePermits() == 0) preDrawWake.release();
+        if (!control.requests.contains(wake)) control.requests.offer(wake);
+      };
       if (allowNative) {
         vm.natives.enable(apk, translateArm);
         if (!vm.natives.translates())
@@ -275,14 +279,20 @@ public final class Main {
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
           new Display(manifest.packageName(), control.requests)) {
         // The app can hold its first frame back until it has something to show.
-        long hold = System.currentTimeMillis() + 15_000;
+        // Translated ARM64 engines (Flutter, React Native) boot native isolates and software
+        // rasterizers on background threads and need more headroom on slower x64 hosts.
+        long holdLimitMs = vm.natives.translates() ? 45_000L : 15_000L;
+        if (timeout > 0) holdLimitMs = Math.min(holdLimitMs, timeout * 1000L);
+        long hold = System.currentTimeMillis() + holdLimitMs;
         while (app.held && !app.finished() && System.currentTimeMillis() < hold) {
           threads.checkFailure();
           app.turn();
-          Thread.sleep(Math.min(app.nextDelay(), 4));
+          if (!app.held || app.finished()) break;
+          long wait = Math.max(1L, Math.min(app.nextDelay(), 50L));
+          preDrawWake.tryAcquire(wait, TimeUnit.MILLISECONDS);
         }
         if (app.finished()) return;
-        if (app.held) System.err.println("[apksim] art: a pre-draw listener still holds the first frame after 15 s");
+        if (app.held) System.err.println("[apksim] art: a pre-draw listener still holds the first frame after " + (holdLimitMs / 1000) + " s");
         if (window == null && shot == null) Scratch.done(app.render()); // time an actual rasterized first frame
         if (window != null) {
           window.show(app.render());

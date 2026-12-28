@@ -213,14 +213,22 @@ final class Commands {
     } finally { Scratch.done(image); }
   }
 
+  private int lastRedrawFrame = -1;
+  private String lastRedrawHash;
+
   /**
    * Rasterizes the current screen as a window would, without the PNG that shot makes. The checksum tells a client
    * whether the pixels changed, so it can time a tap to the first frame that shows its effect.
    */
   private String redraw() {
+    int current = fw.frames();
+    if (lastRedrawHash != null && lastRedrawFrame == current && fw.windows.drag == null) return lastRedrawHash;
     BufferedImage image = fw.render();
-    try { return "ok drawn=" + Integer.toHexString(Arrays.hashCode(((DataBufferInt) image.getRaster().getDataBuffer()).getData())); }
-    finally { Scratch.done(image); }
+    try {
+      lastRedrawHash = "ok drawn=" + Integer.toHexString(Arrays.hashCode(((DataBufferInt) image.getRaster().getDataBuffer()).getData()));
+      lastRedrawFrame = current;
+      return lastRedrawHash;
+    } finally { Scratch.done(image); }
   }
 
   String command(String line) throws IOException {
@@ -230,6 +238,7 @@ final class Commands {
     int space = line.indexOf(' ');
     String verb = space < 0 ? line : line.substring(0, space);
     String arg = space < 0 ? "" : line.substring(space + 1);
+    if (!verb.equals("redraw")) lastRedrawFrame = -1;
     if (fw.behind.refuses(verb)) return "error: the app is behind the home screen (resume brings it back)";
     switch (verb) {
       case "home" -> fw.behind.leave(true);

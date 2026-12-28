@@ -81,10 +81,13 @@ final class ArmLooper {
     loops = rt.vm.framework.loopers;
   }
 
+  private static final long MONO_ORIGIN_NS = System.nanoTime();
+  private static final long MONO_EPOCH_NS = 60_000_000_000L;
+
   static long clock(int id) {
     return switch (id) {
       case 0 -> System.currentTimeMillis() * 1_000_000L;
-      case 1, 4, 6, 7, 9 -> System.nanoTime();
+      case 1, 4, 6, 7, 9 -> MONO_EPOCH_NS + (System.nanoTime() - MONO_ORIGIN_NS);
       case 5 -> System.currentTimeMillis() * 1_000_000L; // coarse
       case 2 -> Stats.cpuMillis() * 1_000_000L;
       case 3 -> java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
