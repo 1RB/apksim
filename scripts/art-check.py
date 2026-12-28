@@ -38,6 +38,21 @@ def check(condition, detail):
         raise AssertionError(detail)
 
 
+def font_test_env(tmp):
+    """Give a minimal Linux runner fallback fonts for the Java2D text tests."""
+    runtime = next((ROOT / "work/lib").glob("nativeruntime-dist-compat-*.jar"), None)
+    if sys.platform != "linux" or runtime is None:
+        return None
+    # The runtime build already downloaded these Android fonts. Only the text tests see them.
+    with zipfile.ZipFile(runtime) as jar:
+        for name in ("NotoSansCJK-Regular.ttc", "NotoSansDevanagari-Regular.ttf", "NotoSansThai-Regular.ttf",
+                     "NotoNaskhArabic-Regular.ttf", "NotoSansHebrew-Regular.ttf"):
+            jar.extract("fonts/" + name, tmp)
+    config = tmp / "fonts.conf"
+    config.write_text('<fontconfig><include>/etc/fonts/fonts.conf</include><dir prefix="relative">fonts</dir></fontconfig>')
+    return dict(os.environ, FONTCONFIG_FILE=str(config.resolve()))
+
+
 def test_jar(tmp):
     with zipfile.ZipFile(JAR) as jar:
         sqlite = "dev/apksim/art/Sqlite.class" in jar.namelist()
@@ -72,10 +87,12 @@ def test_jar(tmp):
         tests += ["DatabaseTest", "JavaCoreTest"]
         if COMPOSE.exists():
             tests.append("ComposeTest")
+    font_env = font_test_env(tmp)
     for test in tests:
         extra = [COMPOSE] if test in ("FrameworkTest", "GuestFilesTest", "ComposeTest", "TimerTest", "DatabaseTest") and COMPOSE.exists() else []
         subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-cp", os.pathsep.join(map(str, [JAR, tmp])),
-                        "dev.apksim.art." + test, *extra], check=True, timeout=90)
+                        "dev.apksim.art." + test, *extra], check=True, timeout=90,
+                       env=font_env if test in ("FontsTest", "DrawingTest", "MeasuresTest") else None)
     for hot in 0, 1:  # Only the interpreter, then only translated code. The runs above mix them.
         for test in "ArmCpuTest", "ArmLoopTest", "ArmCallsTest", "ArmJniTest":
             subprocess.run([java, "@art/jvm.options", "@art/jvm-native.options", "@art/jvm-c2.options", "-Djava.awt.headless=true",

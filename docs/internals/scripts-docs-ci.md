@@ -373,7 +373,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and
   mcp.py's list; `no: undecided` only for the cells in `launch-options-undecided.txt`: decide a new option, do not add it
   there), `check-avd.sh` (CI quick check: `scripts/avd.sh` in a scratch home with a stand-in launcher, no Studio,
-  SDK or JVM: install's files, refusals and write order, the device names against `Device.java`/`Fold.java`, Studio's
+  SDK or JVM: install's files, refusals and write order, the device names against `DeviceProfile.java`/`Fold.java`, Studio's
   Start flags to launcher arguments, FATAL lines, Wipe Data, uninstall's pid check; see "adb device"), `check-exit-statuses.sh` (`--timeout` 124, the ANR watchdog 11 and what must not trip it, docs/exit-statuses.md, and why a library did not load in the exit line of a later crash, which ci-smoke's app leg checks too; the
   docker part is in `ci-smoke.sh`'s exit section),
   `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts),
@@ -1599,6 +1599,11 @@ APK with the fixture and puts it in the same cache entry and `wearapp` artifact,
 with Gradle's default, and the build hung until the job's time was up.
 
 ## Cross-engine checks
+
+Linux quick checks use the Android fonts already in the runtime dependencies to give the Java2D text tests
+Devanagari, Thai, Arabic, Hebrew and CJK fallback fonts on minimal runners. Only `FontsTest`,
+`DrawingTest` and `MeasuresTest` receive the temporary fontconfig file. A standalone build still uses the host's installed fonts.
+The offline droidsim check expects MCP's own engine-choice error when MCP parses the option.
 
 If an ART control check fails under PowerShell on Windows, `art_jdk.stop_launcher` stops the test
 wrapper's process tree by PID. Stopping only the wrapper leaves its Java process holding the log open
