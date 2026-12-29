@@ -20,6 +20,12 @@ shadows, and a texture's colors before and after ticks, scrolling, removal, resi
 It also drives dialog and keyboard steps. The tests use the fixture's software drawing branches.
 The default engine's HWUI and partial-frame checks below remain separate.
 
+`DeviceStateTest` checks that an activity and its dialogs share an activity token and each decor has
+a distinct window token. Panels need the latter. A dialog may request the keyboard through its decor
+before it opens. The request takes effect when its editor gains window focus. `Overlay` keeps a separate
+parent for views in transition and propagates attachment with the host. A missing numeric animator
+property logs a warning. Changing the name, target class or value type requires a fresh lookup.
+
 ### Software ES 2
 
 `ActivityManager.getDeviceConfigurationInfo()` reports the ES 2.0 context version even before EGL
@@ -500,3 +506,9 @@ while Win.traverse defers drawing and frame commit callbacks. Re-enabling it wak
 main thread. UiAutomation.takeScreenshot renders the windows there, handing the guest
 its own frame buffer. It declines the whole capture if a shown window has FLAG_SECURE.
 FrameworkTest checks the callback, pixel contents and secure case.
+
+### ART property animation timing
+
+ART's `ValueAnimator` reads the guest animation scale for its duration, start delay, play time and reverse position.
+The public duration stays in animation time. A scale of zero finishes on the next frame. `DeviceStateTest` checks
+zero, half and double duration. Live duration-scale listener callbacks are still missing.

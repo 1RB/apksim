@@ -177,8 +177,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   guest file, worker, graphics and optional SQLite and Compose tests, then uses real APKs for control, authentication, screenshots, locale and failure cases.
   `testapks/platform-fixture` prints what platform classes answer (`expected.txt`) and the calls on its fragments (`parts.txt`, the
   default engine's log). `scripts/art-cycle-check.py` sends its `Cycle` activity home and back, ends its process and answers it, and swipes back in `Swipe`.
+  `scripts/art-processes-check.py [quick]` checks `--processes declared` on ART (app-processes.md). `art-check.py` runs it on Unix with SQLite (JDK 22+).
   `art-check.py` also runs `testapks/manifest-fixture` and `result-fixture` against what a device logs.
   `cjk-signs-font.py` rebuilds ART's `NotoSansCJK-Signs.ttf` (card suits, sun, telephone and others that a phone takes from its Chinese font) with fontTools.
+  With the sample's ARM64 EGL fixture and SQLite, `art-check.py` also checks the four quadrants of
+  NativeSurfaceActivity's software TextureView. The separate native EGL producer still has no display.
   When the probe app is built (`./gradlew :probe:assembleDebug` in testapks/composeapp), `art-check.py` compares its answers with
   `device-probe-api37.tsv`, but for the lines of `device-probe-art-known.tsv`; without it the step says SKIPPED.
   The quick checks run both scripts. `--compare N` adds N pairs of alternating cold headless launches per APK,
@@ -1624,6 +1627,15 @@ built in a fresh state folder from the shipped class list. The second ART launch
 third changes the installation path and keeps the state folder. Both paths contain spaces. A fake host
 JDK catches accidental use of JAVA_HOME. The check also verifies the SQLite, service plugin, WebView and
 Maestro files in the package.
+
+scripts/art-sandbox-check.py (Mac, in `mac-native`) tries what ART's sandbox forbids from a shell with the launch's exact
+profile, from an app's JNI method and from a plugin, and each again with `--no-sandbox`, where it must succeed. It then
+checks native opt-in, offline ARM64 translation, outputs, slot isolation during saves and a read-only release with its
+class archive. With the Compose sample it checks SQLite and the offline WebView (logged-in session and WebKit library
+needed). The sample holds its WebView until the page finishes and JavaScript returns the screen dimensions.
+The Mac job also runs the ART variants of the worker, bundle, coverage and observer checks with the sample test APKs.
+The sandbox check runs a failure bundle's replay command with changed defaults and checks the original sandbox holds.
+On a Mac scripts/art-adb-install.py also uses the sandboxed launcher unless `--jar` names a jar.
 
 On the Mac job, build both engines before running scripts/art_plugin_check.py. It compiles
 two service examples once and checks the same JARs on both runtimes, including a failed install
