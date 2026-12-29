@@ -1526,7 +1526,7 @@ gh variable delete LINUX_IMAGE_RUNNER                          # back to ubuntu-
 - **A machine of its own.** Docker makes a job root, so nothing inside the guest protects anything: a new virtual machine for
   each job, kept off its host and the network from outside it. An empty file `image-jobs` beside the installed hook makes
   `scripts/runner-job-started.sh` let through these jobs and no others; without it, it refuses them.
-- **It needs** Docker, `zstd`, `curl`, `python3`, a JDK 17 or later as `JAVA_HOME` (`app` compiles the JVM client outside the image)
+- **It needs** Docker, `zstd`, `curl`, `python3`, a JDK 17 or later as `JAVA_HOME` (`app` compiles the JVM client outside the image; `linux-minified` fetches a JDK 25 for its plugin)
   and the Android SDK's `adb` with `ANDROID_HOME`, 8 GB of memory for `suites`
   (a peak of 7.3 GB was measured; 4.1 for `app`, 1.1 for `linux-minified`), and a connection that fetches 830 MB for each job in about a minute.
 - **Why these.** They are among the longest legs. On a 20-thread desktop their checks took 4.5 minutes (`app`, GitHub's 6.8), 4.5 (`suites`, 5.9)
@@ -1631,7 +1631,9 @@ crown's button, the list, Back, the callbacks the app gets, and the last activit
 `WEAR_NOTIFICATIONS=1` reads and answers the app's notifications there instead, `WEAR_ONGOING=1` follows its ongoing activities, and `WEAR_TILES=1` swipes through its tiles and widgets, with the tile host.
 
 `scripts/wear-complication-check.sh APK OUT [IMAGE]` asks the fixture's complications for their data (wear-complications.md), in part `wear`.
-`scripts/wear-watch-face-check.sh APK FORMATFACE.apk OUT [IMAGE]` shows its watch face and one without code (wear-watch-faces.md) after the tiles, with the same tile host;
+`scripts/wear-watch-face-check.sh APK FORMATFACE.apk OUT [IMAGE]` shows its watch face and one without code (wear-watch-faces.md) after the tiles, with the same tile host,
+and `scripts/format-runtime-plugin-check.sh WEAR.apk APK FORMATFACE.apk OUT [IMAGE]` the latter with a plugin's runtime (4 s; it compiles
+`scripts/format-runtime-plugin/` first, so it needs a JDK, with the image too);
 `wear-watch-face-pixels.py` reads its screenshots.
 
 `scripts/notification-reply-check.sh APK OUT [IMAGE]` replies to the fixture's notifications and presses their actions, on a watch and on a
