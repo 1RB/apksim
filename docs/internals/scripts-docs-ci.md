@@ -576,6 +576,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `changed_files`, and `force_fresh`); a structure read before it was whole (`hold`, `early`); unlabeled bar buttons that
   made any two screens of an activity pass for one (`alike`); a stored path that stopped on an explored screen and had
   its transitions dropped (`reattach`, `cut_off`).
+  A `--base` walk sometimes had the scrolled test-app list as a new or gone screen (#1593). Such a walk sends real-time drags,
+  one move per loop turn. A stall during discovery's drag outlasted its `settle` (1.5 s, then 6 s since #1587), which answered
+  `error: ...: input queued`. The tree was read anyway, so the alias was the list half way (rows cut elsewhere, another id), and
+  the next replay of the same drag, seen where it ends (always the same offset: the points are fixed), matched no known screen.
+  `settle_drag` waits again while the answer says "input queued", up to `DRAG_MAX_S`. `settle_step` is that wait at every place
+  that scrolls. A drag given up leaves the screen `partly_explored` and `unlisted`, with a line in `incomplete`. `partly_explored` alone is
+  not enough for a comparison: there the time ran out on controls that were all listed (`appmap.untried` finds those), here the list
+  itself is short, and every control and route after the cut looked removed (or added, from a seed cut short), which made
+  `--diff-seed` call the screen `changed`. `ui_diff`, `appmap.route_changes` and `far_screens` leave out only what the short side
+  lacks; `unlisted()` in `crawl-replay-check.py` has both modes and both sides, `crawl-diff-seed-check.py` the two kinds of cut. `slow_drags` in `crawl-replay-check.py` has the case with no app. Not covered: a WebView still drawing its page
+  hides "input queued" in the answer (`Host.busy`), so a drag there is waited for 6 s as before.
   In a seed diff, `explore_seeded` keeps the view from another selected path when the screen's own path
   failed or was never selected. `unread_seed` marks copied text and `unread_controls` marks missing control
   reads separately. `SeedCompare` still checks available text and pixels before reporting `unknown`.
