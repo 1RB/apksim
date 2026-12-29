@@ -269,6 +269,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/check-beam-restart-recordings.sh` (CI quick check, `BeamRestartRecordingsCheck`) drives a beam `Session`
   against a fake instance process in temp directories to verify undownloaded recordings survive app restarts before
   `beamCaches()` discards the old PID tree, symlinks are refused, and concurrent `copyOut` callers coordinate safely.
+- `scripts/check-host-links.sh` (CI quick check, `HostLinksCheck`) runs `HostLinks` on a plain JVM with a counter for the
+  time, as an ordinary instance and as a beamed one: which links are told, wait or are dropped, for how long, and what
+  the log says of each (never a path or a query). Also that Beam asks for no share menu or sign-in session (issue 1640).
 - `scripts/check-window-times.sh` (CI, `run-quick-checks.py`) checks the times those touches get (`WindowTimes`) on a
   simulated clock, with random gestures and stalls.
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with
@@ -463,7 +466,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `beam-forget-check.py` (CI quick check, synthetic saves and builds in a temporary home, no agent or app:
   filtered `forget --all --builds`, open saves, the agent lock and `beam sweep`),
   `beam-check.py` (`apksim beam` and
-  `serve --allow-beam` started and driven as a page would, docs/beam.md), `beam-parity.py` (the app in its window
+  `serve --allow-beam` started and driven as a page would, docs/beam.md; `beam-exec-probe.java` is its probe of what a
+  beamed app can start on the Mac, run by the launcher in the app's own sandbox profile), `beam-parity.py` (the app in its window
   against the same app beamed into Chrome, same input: new frames per display refresh, fps, CPU, latency),
   `beam-retention-check.py` (CI quick check, synthetic saves, builds and caches in a temporary home, no agent or
   app. Checks incomplete scans, expiry and cleanup after repair),

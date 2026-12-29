@@ -440,16 +440,12 @@ final class DeviceControls {
     String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
     boolean web = scheme.equals("http") || scheme.equals("https");
     if (!web && !scheme.equals("mailto")) return false;
-    boolean window = HostOs.MAC && !SimWindow.isHeadless();
+    boolean window = HostOs.MAC && !SimWindow.isHeadless() && !BeamSandbox.ON;
     Uri redirect = web ? signInRedirect(uri) : null;
     if (redirect != null && window && signIn(uri, redirect)) return true;
-    // No window to open a browser from (apksim serve), or a sign-in this Mac cannot wait for: the tab watching this
-    // instance shows the link, and its user pastes the final address back as `open URL` (HostLinks).
-    if (web && (!window || redirect != null) && HostLinks.offer(uri.toString(), redirect == null ? null : redirect.toString())) {
-      System.err.println("[apksim] link handed to the watching tab: " + uri.getScheme() + "://" + uri.getAuthority()
-          + (redirect != null ? " (a sign-in, back to " + redirect.getScheme() + "://)" : ""));
-      return true;
-    }
+    // The tab handles links for serve and Beam (even with a hidden or detached window), and sign-ins the Mac
+    // cannot wait for. Its user can paste the final address back as `open URL` (HostLinks).
+    if (web && (!window || redirect != null) && HostLinks.handOver(uri.normalizeScheme().toString(), redirect == null ? null : redirect.toString())) return true;
     if (!window) return false;
     if (redirect != null) {
       System.err.println("[apksim] sign-in redirect to " + redirect.getScheme() + "://" + (redirect.getAuthority() == null ? "" : redirect.getAuthority())
@@ -1043,6 +1039,7 @@ final class DeviceControls {
       }
       case "reveal" -> {
         // reveal: shows the screenshots and recordings folder in the Finder.
+        if (BeamSandbox.ON) return Answers.failed("error: reveal is unavailable in Beam");
         try {
           new ProcessBuilder("/usr/bin/open", mediaDir().toString()).start();
           return "ok";

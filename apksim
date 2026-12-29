@@ -603,8 +603,8 @@ if [[ "${1:-}" == --spawn-standby ]]; then
   fi
   SOCK="" STALE="" DEAD="" NOW=""
   while read -r S; do
-    # Alive (booting, or ready on its socket), or there and out of reach: a beamed instance (this runs in its sandbox)
-    # may signal only itself, so kill -0 on its booting standby answers "not permitted", which is not a dead one.
+    # Alive (booting, or ready on its socket), or there and out of reach: inside a sandbox kill -0 on a booting standby
+    # may answer "not permitted", which is not a dead one.
     STALE="" DEAD=""
     if [[ -f "$S.pid" ]]; then
       # read, not $(cat): the file can go between the test and the read (a standby taking a launch or quitting,
@@ -1590,16 +1590,8 @@ mkdir -p "$STATE/tmp/$$"
 SANDBOX=()
 CWD_DENIED=""
 # A standby started by a sandboxed instance is already inside the same sandbox (FLAGS are part of its name).
-# A beamed instance is inside one only when it is the beam sandbox (APKSIM_SANDBOXED=beam, set below): any other
-# value, or APKSIM_NOCACHE, in the agent's environment must not let a site's APK run without it.
-BEAM_INSIDE=""
-if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_SANDBOXED:-}" == beam ]]; then
-  # Checked, not taken on its word: the beam profile refuses writes in STATE/beam outside out/<pid>, so a write
-  # there that succeeds means this is not inside it.
-  BEAM_INSIDE=1
-  mkdir -p "$STATE/beam" 2>/dev/null
-  if ( : > "$STATE/beam/.sandbox-probe.$$" ) 2>/dev/null; then rm -f "$STATE/beam/.sandbox-probe.$$"; BEAM_INSIDE=""; fi
-fi
+# A beamed instance never is: the launcher cannot run in the beam sandbox (no shell can), so it always gets the profile,
+# whatever APKSIM_SANDBOXED or APKSIM_NOCACHE the agent's environment has.
 # A maestro run's translated classes (scripts/maestro.py): the launcher's own cache/classes is only read (the seed), and the
 # run writes one folder of its own, cache/maestro-classes/<SHA-256 of the APK>/classes under the launcher's state folder
 # (kept between runs, pruned by scripts/maestro.py after 14 days unused). The sandbox allows that folder alone, and only when its path has that shape and no quote or backslash.
@@ -1632,7 +1624,7 @@ if [[ -n "$MAESTRO_REAL" && "${APKSIM_MAESTRO_SEED:-}" == /* && -d "$APKSIM_MAES
   fi
 fi
 WAS_SANDBOXED="${APKSIM_SANDBOXED:-}"
-if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}" && -z "$BEAM_INSIDE" \
+if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}" \
       || -z "${APKSIM_BEAM_SANDBOX:-}" && -z "${APKSIM_NOCACHE:-}" && -z "${APKSIM_SANDBOXED:-}" ) ]]; then
   if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then export APKSIM_SANDBOXED=beam; else export APKSIM_SANDBOXED=1; fi
   # What runs outside the sandbox must stay out of an app's reach (it may write the home folder only in STATE): apksim's
@@ -1803,11 +1795,15 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # local socket but the resolver's and syslog's (not ssh-agent's, a container engine's or a standby's).
     # No terminal: a cold-launched instance is in the agent's terminal session, so /dev/tty (or the terminal's
     # /dev/ttysN) would let a site's app read what the visitor types there and write into it.
-    # Signals only to itself: not even its own sandbox, which every warm beamed instance shares (each spawns the next
-    # standby inside its own), so one site's app could otherwise end another's session. No pasteboard (the Mac's clipboard, even through
-    # native code or reflection past SimWindow's own check).
+    # Signals only to itself. No pasteboard (the Mac's clipboard, even through native code or reflection past
+    # SimWindow's own check).
+    # Only the JVM (also for restart), its launcher environment, the JDK's child helper and the cache copy may
+    # execute. The agent starts standbys from outside this sandbox. Resolve APKSIM_JAVA even when it names a link.
     RS="$(cd "$STATE" && pwd -P)"; RR="$(cd "$ROOT" && pwd -P)"; RL="$(cd "$LIBDIR" && pwd -P)"
-    RJ="$(cd "$(dirname "$JAVA")/.." && pwd -P)"; RH="$(cd "$HOME" && pwd -P)"
+    RJAVA="$(/bin/realpath "$(command -v "$JAVA")")"
+    RJ="${RJAVA%/*}"; RJ="${RJ%/*}"
+    [[ -x "$RJ/lib/jspawnhelper" ]] || echo "[apksim] $JAVA is not a JDK's own java or a link to it (APKSIM_JAVA?): the beam sandbox lets it start no other program, so it may not run" >&2
+    RH="$(cd "$HOME" && pwd -P)"
     # The checkout's own work/ too, which is the state folder unless APKSIM_HOME moves it (beam-check.py does): its
     # sign-ins, app data, scratch and serve's and the agent's files were readable through the apksim folder's rule.
     RW="$RR/work"; [[ -d "$ROOT/work" ]] && RW="$(cd "$ROOT/work" && pwd -P)"
@@ -1828,6 +1824,8 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
       GLES_FILES="$GLES_FILES (literal \"$P/libEGL.dylib\") (literal \"$P/libGLESv2.dylib\")"
     done
     mkdir -p "$STATE/beam/out" "$STATE/cache/data"  # made here: the instance may make only what is inside them
+    # Block host opens at both the operation and service boundaries (#1640). LaunchServices can fall back from
+    # lsd to the quarantine resolver. Keep launchservicesd for window registration when a session detaches.
     PROFILE="$PROFILE
 (deny file-write*)
 (allow file-write-create (require-all (regex #\"^$QS/cache/data/[^/]+\$\") (vnode-type DIRECTORY)))
@@ -1850,16 +1848,33 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (allow signal (target self))
 (deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
 (deny mach-lookup (global-name-regex #\"^dev[.]apksim[.]canvas[.]\"))
-(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
+(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))
+(deny process-exec*)
+(allow process-exec* (literal \"/usr/bin/env\") (literal \"/bin/cp\") (literal \"$RJAVA\") (literal \"$RJ/lib/jspawnhelper\"))
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+(deny mach-lookup (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.coreservices.quarantine-resolver\")
+  (global-name-prefix \"com.apple.SafariLaunchAgent\") (global-name-prefix \"com.apple.AuthenticationServices\"))"
+    # The profile's own check (beam-check.py) runs a shell script in it, in place of an app, whose tools may run. The JVM
+    # probe runs with the exact rules an app gets. Serve.instanceEnvironment strips this test hook from launches.
+    if [[ -n "${APKSIM_SANDBOX_TEST:-}" && "$APKSIM_SANDBOX_TEST" != java:/*.java ]]; then
+      PROFILE="$PROFILE
+(allow process-exec*"
+      for P in /bin/{sh,bash,dash,zsh,cat,ln,ls,mkdir,mv,rmdir,sleep} /usr/bin/{dscacheutil,grep,head,nc,nslookup,pbpaste,touch}; do
+        PROFILE="$PROFILE (literal \"$P\")"
+      done
+      PROFILE="$PROFILE)"
+    fi
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).
     EXTRA+=("-XX:ErrorFile=$RS/tmp/$$/hs_err_pid%p.log")
   fi
   SANDBOX=(sandbox-exec -p "$PROFILE")
 fi
-# Fail closed: a beamed instance runs in the beam profile or inside one, never otherwise (not on Linux either, which
+# Fail closed: a beamed instance runs in the beam profile, never otherwise (not on Linux either, which
 # has none yet).
-if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && ${#SANDBOX[@]} -eq 0 && -z "$BEAM_INSIDE" ]]; then
+if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && ${#SANDBOX[@]} -eq 0 ]]; then
   echo "apksim: a beamed instance runs only in the beam sandbox (macOS); refusing to start it without one" >&2
   exit 2
 fi
@@ -1909,6 +1924,9 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && -n "${APKSIM_BEAM_ENV:-}" ]]; then
 fi
 if [[ "$OS" != Darwin && -n "${NO_NET:-}" ]]; then
   echo "[apksim] --no-network is macOS-only; in a container use docker run --network none" >&2
+fi
+if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_SANDBOX_TEST:-}" == java:/*.java ]]; then
+  exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" --enable-native-access=ALL-UNNAMED "${APKSIM_SANDBOX_TEST#java:}"
 fi
 if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
 # Cold launches, standbys and test runs stop at C1: after B2 framework flattening, C1 keeps the same 120 fps on flings
