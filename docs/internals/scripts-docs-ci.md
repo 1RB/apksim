@@ -520,6 +520,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   folder without asking the launcher to forget IDs. Explicit saves go under the private state for the Mac sandbox,
   then to OUT. The crash launch gets its own empty state for the default save in `screenshots/` so even a crash
   from an earlier stage of the check cannot count.
+- System properties (issue 1627): `prop-check.py` (`--prop` and `setprop` at cold and warm launches and between the processes of a
+  maestro run, without Maestro; the Mac by hand, and ci-smoke's device leg) and `maestro-prop.yaml` (with `maestro-prop-check.py`, by
+  hand: `--prop` and a saved one at the first launch, a `setprop` kept by the next ones). `maestro-link-check.py` has the proxy's side.
 - `takeover-check.py` (ci-smoke serve leg, token, inspector and cutoff refusals, a saved session replayed into
   Trips and a live rename in all three network modes. It runs inside the second server's container with
   `--state /opt/apksim/work` to check cleanup, an APK mismatch, refused checkpoint sizes and journal commands.
