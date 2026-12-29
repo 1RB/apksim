@@ -206,6 +206,19 @@ public final class HarSaveCheck {
       r.save();
       check(same(r), "with its file deleted, a save encodes all of it");
 
+      // Two replacements can reuse the first file's inode in one clock tick on Linux. Model that exact
+      // metadata match on every filesystem, with a changed byte inside an entry the next save will copy.
+      byte[] damaged = Files.readAllBytes(r.path);
+      int byteAt = new String(damaged, StandardCharsets.ISO_8859_1).indexOf("\"startedDateTime\"");
+      if (byteAt < 0) throw new AssertionError("no entry in recording");
+      damaged[byteAt] = '!';
+      Files.write(r.path, damaged);
+      var stamp = Recording.class.getDeclaredField("writtenStamp");
+      stamp.setAccessible(true);
+      stamp.set(r, Files.readAttributes(r.path, "unix:dev,ino,size,lastModifiedTime,ctime"));
+      r.save();
+      check(same(r), "a changed entry is encoded again even when the file has the same stamp");
+
       // ---- a thread the app interrupted (a crash on it saves on the way out) writes the file, whole and copied
       Recording cut = recording(dir.resolve("interrupted.har"), true);
       for (int i = 0; i < 3; i++) {

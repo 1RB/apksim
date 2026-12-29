@@ -248,21 +248,23 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   allow writing the file and `FILE.apksim-tmp`, and only those, not the folder); replay and conditions launch warm.
 - **Saving a recording** (`Recording.save`, 300 ms after an exchange): the file is byte for byte
   `Json.write(harRoot(...))` of all entries, but what the last save encoded is copied from the file it left, by the
-  range each entry stands at there, so a save costs the encoding of what is new and a bulk copy
-  (plain JVM, C1, five new exchanges of 50 KB: among 200, 96 ms before and 5 after; among 500, 222 and 10; among 2,000, 893 and 32, where the
-  JVM's heap also grew by 526 MB for a moment and now by 2).
+  range each entry stands at there. In the original measurements (before checksum validation, plain JVM, C1),
+  copying cut the time to save five new 50 KB exchanges among 200 from 96 ms to 5 ms, among 500 from 222 ms
+  to 10 ms and among 2,000 from 893 ms to 32 ms. At 2,000 the temporary heap growth fell from 526 MB to 2 MB.
   A range is kept only for an entry that can no longer change: not one with WebSocket messages, which still come,
   nor an unfinished one, which is made anew for each save. Nothing else of an entry may change once `add` has it. The
-  file is trusted only while its device, inode, size and both times are what they were after the rename, looked at
-  before the copy and after it: cut short, written over, replaced or deleted, everything is encoded again, as it is
-  when a copy fails. It is opened for the copy alone, so no descriptor stays open, and read rather than mapped
+  device, inode, size and both timestamps are checked before the copy and after it. On Linux two replacements
+  within one clock tick can reuse the original inode and match all five fields. So each range also keeps the CRC32C
+  of the bytes encoded for it. The copy checks it while reading through a 128 KiB buffer, with no second pass.
+  Commas and the surrounding JSON are written anew. A mismatch or a failed copy means encoding everything from
+  memory. The checksum catches accidental damage but cannot rule out collisions.
+  The file is opened for the copy alone, so no descriptor stays open, and read rather than mapped
   (`transferTo` maps on the Mac, where a file cut short meanwhile is a fault), and not through a `FileChannel`, which an
   interrupted thread closes: an app that crashes on one still has its last exchanges saved. The recording's lock is held for the list
   of entries and the parts around them, not for the encoding, so the tap's `add` does not wait for a save. In a folder
-  the sandbox lets no app read (Documents, Desktop) the file cannot be copied from, and each save encodes all of it. A
-  write of the same length within the file system's clock tick after a save (a few ms on Linux) would go unseen.
+  the sandbox lets no app read (Documents, Desktop) the file cannot be copied from, and each save encodes all of it.
   `scripts/check-har-save.sh` (`HarSaveCheck`, CI quick checks): random runs against the whole encoding, with the file
-  spoiled between saves and during them, and saves that fail.
+  spoiled between saves and during them, a changed byte with matching file metadata, and saves that fail.
 - `--network-unmatched fetch:OUT` (with `--network replay IN`; docs/network.md "Fetching what a recording lacks"): a
   request IN lacks is sent to the real server by the engine (`NetEngine.fetch`: its own connection, the system's DNS via
   `NetResolver.systemLookup`, `--network-host` honoured, the app's TLS factory), answered with `X-Apksim-Replay: fetched`
