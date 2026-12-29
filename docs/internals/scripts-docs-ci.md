@@ -190,7 +190,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `art-check.py` also runs `testapks/manifest-fixture` and `result-fixture` against what a device logs.
   `cjk-signs-font.py` rebuilds ART's `NotoSansCJK-Signs.ttf` (card suits, sun, telephone and others that a phone takes from its Chinese font) with fontTools.
   With the sample's ARM64 EGL fixture and SQLite, `art-check.py` also checks the four quadrants of
-  NativeSurfaceActivity's software TextureView. The separate native EGL producer still has no display.
+  NativeSurfaceActivity's software TextureView. The separate native EGL producer uses the software display.
   When the probe app is built (`./gradlew :probe:assembleDebug` in testapks/composeapp), `art-check.py` compares its answers with
   `device-probe-api37.tsv`, but for the lines of `device-probe-art-known.tsv`; without it the step says SKIPPED.
   The quick checks run both scripts. `--compare N` adds N pairs of alternating cold headless launches per APK,
@@ -226,7 +226,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/art-ready.py` is the readiness gate of the interpreter (docs/art-ready.md): each app of a set must draw what the
   default engine draws (`nodes` labels against a recording, and a picture with something on it), react to its script,
   survive two recreations and log nothing it lacks. `--record-reference` records the default engine on a Mac with its
-  state in `work/art-ready-home`. `--engine default` judges that engine by its own recording, which finds a script that
+  state in `work/ready-home`. The launcher protects `work/art-*` from writes, so using that prefix
+  for reference state prevents the default engine from announcing its control port. Resolve pinned
+  APK paths before launch because the asset loader rejects parent components. On macOS `--art-install DIR` runs the packaged ART launcher with
+  fresh state and uses its writable `screenshots/` directory for control output. `--engine default` judges that engine by its own recording, which finds a script that
   does not repeat. `scripts/art-ready-check.py` tests it against a stand-in engine that is blank, dead, stuck, logs a
   missing call and so on (in the Windows workflow, about a minute). `scripts/art-ready-dev.json` is the public set.
   The thresholds were set from 39 recorded apps: least ink 1.2%, least detail 0.9%, two different apps at most 0.58
@@ -1676,7 +1679,12 @@ On a Mac scripts/art-adb-install.py also uses the sandboxed launcher unless `--j
 
 On the Mac job, build both engines before running scripts/art_plugin_check.py. It compiles
 two service examples once and checks the same JARs on both runtimes, including a failed install
-and a client reconnecting between tests. scripts/art-automation-check.py compares JUnit XML
+and a client reconnecting between tests. The portable probe also checks shared endpoint
+lifetime and Parcel arrays. The CI job `portable-clients` builds Android clients on Linux.
+On the Mac, `scripts/portable-pilot-check.py` runs the fusedloc,
+wearable and portable debug fixtures sequentially with networking disabled. See
+`examples/service-plugin/README.md` for offline builds and the client versions.
+scripts/art-automation-check.py compares JUnit XML
 test identities with the default engine for whole, isolated and sharded ART runs, then drives
 the offline MCP server over stdio. With --compose-apks pointing to the sample's outputs/apk
 directory, it also requires 26 named AndroidX tests to execute on both engines and pass in
@@ -1689,11 +1697,23 @@ require both HTTP clients to receive the recording, check airplane mode and hand
 For a trusted sample build, add --allow-native to --compose-apks DIR for four additional ART-only GLES
 tests. They check a triangle and JNI version query, a SurfaceTexture window, display lifetime and thread-local
 pbuffers. The check requires all four XML identities and rejects skips.
+`scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
+It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
+The provider check requires the second process to start. Add `--graphics` or `--descriptors`
+for the trusted sample's translated ARM64 code and `--webview` for local pages, guest cookies
+and provider APIs on a Mac with WebKit. The Mac package job adds `--art-install DIR`
+and runs all three groups with the bundled Java in an isolated home. Keep the test class
+names in `art_guest_re` in `scripts/ci-changes.sh` in sync. The descriptor group exercises shared Java and
+ARM64 file offsets, adopt, detach, duplication and resource cleanup in a single VM. The 27 cases include
+independent transfers, appended Parcels and discarded pipe writers. The desktop-only transfer needs Robolectric.
+`ParcelDescriptorTest` also checks that `Os.fcntlInt(F_SETFL, O_NONBLOCK)` follows a duplicated pipe end,
+with EAGAIN until its last writer closes, then EOF after any buffered data. A nonblocking writer can make a
+partial large write, but a write of at most 4096 bytes needs room for all of it.
 The standalone checks also exercise the media descriptor range, replay and traffic profiles. To verify
 signed instrumentation through an isolated adb server run scripts/art-adb-install.py with the Android SDK.
 The ART app and activity probe starts fresh with --permissions grant to match the reference
 capture. Keep emulator differences separate from the direct engine comparison.
 Run scripts/art-issues.py separately with --engine apksim
 and --engine art so a regression identifies its engine. scripts/art-check.py also runs ART's
-plugin checks on its own. APKSIM_TEST_ART_WEBVIEW=1 includes the native offline WebKit check
-on a Mac with work/runtime/libwebview.dylib.
+plugin checks on its own. BrowserProviderTest is portable. APKSIM_TEST_ART_WEBVIEW=1 adds
+the native offline WebViewTest on a Mac with work/runtime/libwebview.dylib.

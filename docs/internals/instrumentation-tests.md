@@ -78,12 +78,19 @@ finishes with code -1.
 `cache/test-outputs` in the state folder by default. `TestFiles` checks each guest path component before
 descending into it, including bundle class and method directories. File opens refuse symbolic links.
 Descriptors and streams use guest numbers. Duplicates share the open channel and its position, and guest
-shutdown closes any left open. The host must keep the output directories stable during the run.
+shutdown closes any left open. FileInputStream and FileOutputStream channels over regular descriptors
+follow that same position. For Test Storage, `TestFileChannel` restricts access to both the stream
+direction and the descriptor mode. Close and detach invalidate only that number's views. Mapping
+takes a read-only snapshot and file locks are local to the open file and its duplicates.
+`DescriptorChannelTest` exercises these rules through the provider. A Binder transfer snapshots the current append flag. Later changes are
+local to each process. Transferring a native socket fails with IOException and leaves it open.
+The host must keep the output directories stable during the run.
 
 `--test-worker` runs units from stdin in the frames `TestWorker` reads. Each unit ends with APKSIM_UNIT,
 then EOF retires the process with INSTRUMENTATION_CODE. Without that footer a clean worker can report a
 spurious run failure. A test that ignores its timeout's interrupts for 10 s ends the process as on the default
-engine. `workers-check.py --engine art -n 1` compares the same 53 outcomes across single-process, recycled
+engine. Before halting, ART stops child writers and removes temporary databases without taking SQLite
+locks. The halt skips ordinary JVM shutdown hooks. `workers-check.py --engine art -n 1` compares the same 53 outcomes across single-process, recycled
 and budgeted runs, including two deliberate process deaths, two assertion failures and replay.
 
 `Launches` keeps the task of the test package's activities (ActivityScenario's helpers) apart from the app's when a start
@@ -1023,6 +1030,25 @@ The device-difference probe catches framework getters that answer null, a defaul
   was added first (ActivityRecord's rule): a dialog shown in onCreate or onResume was hidden behind it, without the focus. Test app: `apksim://dialogs?open=popupfull|fullpopup`.
 
 ## ART test input
+
+With the debug Compose APKs built, `python3 scripts/art-guest-check.py` checks the identity and
+outcome of each selected AndroidX test and verifies a child process starts for the remote provider.
+On Apple Silicon use `--graphics --descriptors --webview` for translated GLES, file ownership and offline WebKit
+with the trusted sample. Each group runs headlessly with networking disabled.
+Add `--art-install DIR` to run the selection against a packaged launcher and bundled Java
+with a temporary home, outside the checkout. The runner checks ART's startup message
+as well as the identity of every passing test.
+
+Small fixture suites sharing the UI thread wait at most one display interval for a pending
+traversal in `InstrumentationApi.idle`. A TextureView listener may otherwise never get the first surface
+before its caller waits for a render thread. A packaged JUnit runner has a separate test
+thread, so the main loop can draw at the next vsync. Run all five replaced-class fixture
+tests together to exercise the transition between views.
+
+At the end of a declared-process guest, stop admitting Binder callbacks, interrupt running
+calls and wait for them and the process queues to drain. If that fails, retire the worker
+even when a failing listener suppressed the shutdown exception. `ArtPipeTransferTest`
+covers callbacks after disconnection and `InstrumentationTest` checks the combined failure.
 
 TestInput hands input from the instrumentation thread to the UI queue. A synchronous injection
 from the main thread throws to avoid a self-wait. The focused window gets key events, the virtual
