@@ -445,6 +445,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     Bytecode changes only in the classes that call the two methods (`translate-all.java`: 57 of the test app's 34,862
     classes, 70 of syncup's 27,429, exactly the callers). The test app's suite passes (1,034 tests, none failed).
     ART's rules are read from its source (android17-release), not compared on a device.
+- **HiddenApiBypass** (`dev.apksim.dex.HiddenApis`): LSPosed's AndroidHiddenApiBypass reaches the members ART hides from
+  reflection by reading ART's method and field tables out of memory with Unsafe. Its static initializer failed here
+  (`Unsafe.getUnsafe` is not there for reflection, and neither are ART's fields after it) with an
+  `ExceptionInInitializerError`, which `catch (Exception)` does not catch: in Obtainium, Flutter's plugin registrant
+  stopped at the plugin that uses it, every later plugin (sqflite, workmanager) had no implementation, and the
+  window stayed white. Nothing is hidden here, so `ClassTranslator` gives the library's methods bodies that call
+  `HiddenApis`, which is reflection with the library's own argument rules, and makes its initializer return where it would
+  throw. `invoke` and `newInstance` get the member there and call it in the library's own class, so `Class.forName`
+  through the library finds the classes of its loader (a plugin's `DexClassLoader`). What `getDeclaredMethod` and its like
+  hand out is not made accessible, as the library's is not. The class is known by two strings, as R8 renames it:
+  `getUnsafe` in its static initializer, and `artFieldOrMethod` in any direct method (the initializer up to version 6.1,
+  `readOffsetData` in 6.2). Its methods are known by their types. A DEX file without the second string costs one binary
+  search.
+  - **Not covered:** `getDeclaredMethods`, `getInstanceFields` and `getStaticFields` once R8 has renamed them, as all three
+    have the same types; any method whose types R8 changed or that it inlined, as it does where an app always passes the
+    same class (the call then fails with a NullPointerException, and 6.2's two field lists are empty); the library's other class, LSPass, which works another
+    way.
+  - **Checks:** `testapks/translator-fixture/hidden-apis.dex` (`scripts/check-translator.sh`, fails before the fix): code in
+    the library's shape, not the library. Versions 6.1 and 6.2 themselves, from the published AARs, by hand: a small caller
+    through D8 and through R8. Obtainium 1.7.4 has the library renamed by R8.
 
 - **`ThreadPoolExecutor.setCorePoolSize` above the pool's maximum** (`dev.apksim.ThreadPools`, issue 1194): the JDK throws
   IllegalArgumentException, Android took that check out for a library that sets the core size before the maximum

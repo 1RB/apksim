@@ -228,6 +228,7 @@ public final class ClassTranslator implements Opcodes {
       Object[] statics = readStaticValues(staticValues);
       readFields(cur, sf, statics);
       readFields(cur, inf, null);
+      hiddenApis = dex.namesArtMembers() && HiddenApis.isLibrary(dex, cur.p, dm);
       readMethods(cur, dm);
       readMethods(cur, vm);
     }
@@ -235,6 +236,9 @@ public final class ClassTranslator implements Opcodes {
     cw.visitEnd();
     return cw.toByteArray();
   }
+
+  /** Whether this class is HiddenApiBypass ({@link HiddenApis}). */
+  private boolean hiddenApis;
 
   private static String internal(String d) {
     return d.charAt(0) == 'L' ? d.substring(1, d.length() - 1) : d;
@@ -379,6 +383,9 @@ public final class ClassTranslator implements Opcodes {
       int code = cur.uleb();
       int access = rawAccess & 0xffff;
       DexFile.MethodRef m = dex.method(idx);
+      boolean init = hiddenApis && m.name().equals("<clinit>");
+      String hidden = hiddenApis ? HiddenApis.answer(m, (access & ACC_STATIC) != 0) : null;
+      if (hidden != null) code = 0;
       String sig = null;
       String[] exceptions = null;
       int covSlot = -1;
@@ -407,7 +414,7 @@ public final class ClassTranslator implements Opcodes {
       if (code != 0) {
         try {
           Integer chunkUnits = split.get(m.name() + m.descriptor());
-          MethodTranslator mt = new MethodTranslator(dex, mv, chunkUnits != null ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
+          MethodTranslator mt = new MethodTranslator(dex, init ? HiddenApis.initializer(mv) : mv, chunkUnits != null ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
           if (annots != null && pa != null && isAdvice(annots)) mt.parametersInPlace(writableParams(pa, m.params().length));
           mt.superInterfaces(itf -> {
             if (addedInterfaces.add(itf)) interfacesGrew = true;
@@ -423,7 +430,7 @@ public final class ClassTranslator implements Opcodes {
           throw new IllegalStateException("translating " + name + "." + m.name() + m.descriptor(), e);
         }
       } else {
-        mv.visitEnd();
+        if (hidden != null) HiddenApis.body(mv, m, hidden); else mv.visitEnd();
       }
       if (node != null) {
         if (PEEPHOLE) Peephole.optimize(node);
