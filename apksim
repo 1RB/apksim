@@ -765,6 +765,7 @@ ART_WEBVIEW=""
 ART_NATIVE=""
 ART_TRANSLATE=""
 ART_EXTRAS=""
+ART_DEBUG=""
 ENGINE=""  # not one from the environment: only --engine chooses another
 while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   case "$1" in
@@ -833,7 +834,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache). The JVM's own exit, as with
     # --jvm -agent*: it tells the debugger that the program ended (VMDeath).
-    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;
+    --debug) ART_DEBUG="$2"; EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;
     --device) EXTRA+=("-Dapksim.device=$2"); shift 2 ;;
     # A folding device's posture at launch (pixel-10-pro-fold): closed starts on the cover display.
     --fold)
@@ -851,6 +852,8 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # expanded into --device, --build, --feature and --setting options (later options on the command line win).
     --device-profile)
       [[ -r "$2" ]] || { echo "--device-profile: cannot read $2" >&2; exit 2; }
+      DP_ABS="$2"; [[ "$DP_ABS" == /* ]] || DP_ABS="$PWD/$DP_ABS"
+      EXTRA+=("-Dapksim.deviceProfile.${PROFILE_N:-0}=$DP_ABS"); PROFILE_N=$((${PROFILE_N:-0} + 1))
       if [[ "$2" == *.json ]]; then
         # A JSON profile (scripts/device-profile-args.py): size, locale, night, font scale, sensors, location...
         PROFILE_ARGS=(); PFILE="$2"
@@ -1193,13 +1196,34 @@ fi
 if [[ -n "$ART_NATIVE" && "$ENGINE" != art ]]; then
   echo "--allow-native requires --engine art and a trusted APK" >&2; exit 2
 fi
+# --header values (download credentials) go into a 0600 file before the engine branch so neither engine
+# exposes credentials in `ps`. Main deletes the file once read.
+if [[ -z "${HEADERS_FILE:-}" && -n "${DOWNLOAD_HEADERS+x}" ]]; then
+  [[ "$STATE" == /* ]] || STATE="$PWD/$STATE"
+  mkdir -p "$STATE/tmp" && mkdir -m 700 -p "$STATE/tmp/$$" || exit 2
+  HEADERS_FILE="$(umask 077; mktemp "$STATE/tmp/$$/download-headers.XXXXXX")" || exit 2
+  printf '%s\n' "${DOWNLOAD_HEADERS[@]}" > "$HEADERS_FILE"
+fi
+if [[ -n "${HEADERS_FILE:-}" ]]; then
+  EXTRA+=("-Dapksim.downloadHeaders=$HEADERS_FILE")
+  # Strip --header pairs from REST so optional engines (--engine art) never see secrets on their argv.
+  CLEAN_REST=(); PREV=""
+  for a in ${REST[@]+"${REST[@]}"}; do
+    if [[ "$a" == --header || "$a" == --header-file ]]; then PREV="$a"; continue; fi
+    if [[ "$PREV" == --header || "$PREV" == --header-file ]]; then PREV=""; continue; fi
+    CLEAN_REST+=("$a"); PREV="$a"
+  done
+  REST=(--header-file "$HEADERS_FILE" ${CLEAN_REST[@]+"${CLEAN_REST[@]}"})
+fi
 # Optional engines read the merged options again, refusing any they do not implement. They never start a standby.
 if [[ -n "${ENGINE:-}" ]]; then
   [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]] && { echo "--engine $ENGINE: a beamed instance always runs in apksim" >&2; exit 2; }
   if [[ "$ENGINE" == art ]]; then
     [[ -r "$ROOT/work/art.jar" && -r "$ROOT/art/jvm.options" ]] || {
       echo "--engine art: optional engine missing. Run scripts/build-art.sh in a source checkout (JDK 17+)." >&2; exit 2; }
-    [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] art: ignoring default device profile $DEFAULT_PROFILE" >&2
+    ART_PROFILE_ARGS=()
+    [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && ART_PROFILE_ARGS=(--device-profile "$DEFAULT_PROFILE")
+    EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
     JAVA="${APKSIM_JAVA:-}"
     if [[ -z "$JAVA" ]]; then
       has_script art art-jdk.sh
@@ -1244,8 +1268,12 @@ if [[ -n "${ENGINE:-}" ]]; then
     if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
     "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
       ${ART_PROPS[@]+"${ART_PROPS[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \
-      ${ART_C2:+"@$ROOT/art/jvm-c2.options"} "-Dapksim.state=$STATE" -jar "$ROOT/work/art.jar" \
-      ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
+      ${ART_C2:+"@$ROOT/art/jvm-c2.options"} \
+      ${ART_DEBUG:+"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$ART_DEBUG"} \
+      "-Dapksim.state=$STATE" \
+      "-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}" \
+      -jar "$ROOT/work/art.jar" \
+      ${ART_PROFILE_ARGS[@]+"${ART_PROFILE_ARGS[@]}"} ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
   fi
   [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] the default device profile ($DEFAULT_PROFILE) is not supported by the droidsim engine: left out (--device names one of droidsim's)" >&2
   exec python3 -I "$ROOT/scripts/droidsim-engine.py" "$STATE" ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
@@ -1317,15 +1345,7 @@ for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == *jdwp* ]] && { EXTRA+=("-Dap
 # Always both, empty when unset: empty means the default (no store override, no shared folders), where leaving one
 # out would keep what the standby's own environment had.
 EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
-# --header values (download credentials) for Main, in a file of this user's alone (mktemp makes it 0600).
-# In this launch's own scratch folder (STATE/tmp/PID, kept across exec), which the next launch's sweep removes once
-# this PID is gone, so a file no JVM read (a launch stopped early, a hand-off refused) does not stay on disk.
-if [[ -z "${HEADERS_FILE:-}" && -n "${DOWNLOAD_HEADERS+x}" ]]; then
-  mkdir -p "$STATE/tmp/$$"
-  HEADERS_FILE="$(umask 077; mktemp "$STATE/tmp/$$/download-headers.XXXXXX")" || exit 2
-  printf '%s\n' "${DOWNLOAD_HEADERS[@]}" > "$HEADERS_FILE"
-fi
-[[ -n "${HEADERS_FILE:-}" ]] && EXTRA+=("-Dapksim.downloadHeaders=$HEADERS_FILE")
+# --header file was already materialized into HEADERS_FILE above (0600 in STATE/tmp/$$).
 # What the warm-launch client keeps for a cold fallback (it is alive, and in `ps`, as long as the app runs): the
 # arguments with each --header pair taken out and the headers file named once instead.
 CLIENT_ARGS=(); PREV=""
